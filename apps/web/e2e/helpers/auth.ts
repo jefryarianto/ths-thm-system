@@ -59,6 +59,8 @@ export async function mockAuth(
     mockCandidates?: boolean;
     mockDashboardPages?: boolean;
     role?: string;
+    pendingApproval?: Record<string, unknown> | null;
+    profileOverrides?: Record<string, unknown>;
   },
 ) {
   // Determine user data based on role. Base on MOCK_USER agar nama/email
@@ -69,8 +71,10 @@ export async function mockAuth(
     userRole === 'superadmin' || userRole === 'admin_nasional' ? null : 'ranting-1';
   const userData = {
     ...MOCK_USER,
+    ...options?.profileOverrides,
     role: userRole,
     rantingId: userRantingId,
+    ...(options?.pendingApproval ? { pendingApproval: options.pendingApproval } : {}),
   };
 
   // ── 1. Set auth cookies + localStorage (runs before any page JS) ──

@@ -34,7 +34,107 @@ export async function registerApprovalsMocks(page: Page) {
             createdAt: new Date(Date.now() - 7200000).toISOString(),
             levels: [{ status: 'pending', approvalLevel: { name: 'Pelatih' } }],
           },
+          {
+            id: 'approval-3',
+            requestType: 'member_update',
+            itemId: 'member-789',
+            createdAt: new Date(Date.now() - 10800000).toISOString(),
+            levels: [{ status: 'pending', approvalLevel: { name: 'Admin Wilayah' } }],
+            payload: {
+              kind: 'member_profile_update',
+              changes: [
+                {
+                  entity: 'Anggota',
+                  field: 'alamat',
+                  label: 'Alamat',
+                  before: 'Jakarta',
+                  after: 'Surabaya',
+                },
+                {
+                  entity: 'Anggota',
+                  field: 'noHp',
+                  label: 'No. HP',
+                  before: null,
+                  after: '081398765432',
+                },
+                {
+                  entity: 'User',
+                  field: 'email',
+                  label: 'Email',
+                  before: 'lama@ths-thm.org',
+                  after: 'baru@ths-thm.org',
+                },
+              ],
+            },
+          },
         ],
+      }),
+    });
+  });
+
+  await page.route(/\/api\/approvals\/(?!pending$)[^/]+$/, async (route, request) => {
+    if (request.method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: {
+          id: 'approval-3',
+          requestType: 'member_update',
+          itemId: 'member-789',
+          status: 'pending',
+          submittedBy: 'mock-user-1',
+          createdAt: '2026-11-28T00:00:00.000Z',
+          updatedAt: '2026-11-29T01:00:00.000Z',
+          completedAt: null,
+          levels: [
+            {
+              id: 'level-1',
+              requestId: 'approval-3',
+              approvalLevelId: 'config-level-1',
+              status: 'pending',
+              decidedBy: null,
+              decidedAt: null,
+              note: null,
+              approvalLevel: {
+                id: 'config-level-1',
+                name: 'Admin Wilayah',
+                order: 1,
+                roleName: 'admin_wilayah',
+              },
+            },
+          ],
+          payload: {
+            kind: 'member_profile_update',
+            changes: [
+              {
+                entity: 'Anggota',
+                field: 'alamat',
+                label: 'Alamat',
+                before: 'Jakarta',
+                after: 'Surabaya',
+              },
+              {
+                entity: 'Anggota',
+                field: 'noHp',
+                label: 'No. HP',
+                before: null,
+                after: '081398765432',
+              },
+              {
+                entity: 'User',
+                field: 'email',
+                label: 'Email',
+                before: 'lama@ths-thm.org',
+                after: 'baru@ths-thm.org',
+              },
+            ],
+          },
+        },
       }),
     });
   });

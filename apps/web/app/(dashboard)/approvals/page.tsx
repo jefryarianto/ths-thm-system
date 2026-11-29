@@ -1,6 +1,8 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import apiClient from '@/lib/api-client';
+import { memberChangeSummary } from '@/components/approvals/member-change-diff';
 import { CheckCircle, XCircle, Clock, AlertTriangle } from 'lucide-react';
 import { PermissionGuard } from '@/components/auth/permission-guard';
 import PageContainer from '@/components/ui/page-container';
@@ -19,6 +21,7 @@ interface ApprovalRequest {
   itemId: string;
   createdAt: string;
   levels?: ApprovalLevel[];
+  payload?: unknown;
 }
 
 const statusColors: Record<string, string> = {
@@ -98,9 +101,12 @@ export default function ApprovalsPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {requests.map((req) => (
+            {requests.map((req) => {
+              const changeSummary = memberChangeSummary(req.payload);
+              return (
               <div
                 key={req.id}
+                data-testid="approval-card"
                 className="p-5 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:shadow-md transition-shadow"
               >
                 <div className="flex justify-between items-start gap-4">
@@ -121,32 +127,48 @@ export default function ApprovalsPage() {
                     <p className="text-sm text-gray-600 dark:text-gray-400 font-mono">
                       ID: {req.itemId}
                     </p>
+                    {changeSummary && (
+                      <p className="text-sm font-medium text-amber-700 dark:text-amber-400 mt-1">
+                        {changeSummary}
+                      </p>
+                    )}
                   </div>
                   <div className="flex gap-2 shrink-0">
-                    <button
-                      onClick={() => handleAction(req.id, 'approve')}
-                      disabled={actionLoading === `${req.id}-approve`}
-                      className="flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white rounded-lg text-sm font-medium transition-colors"
-                    >
-                      {actionLoading === `${req.id}-approve` ? (
-                        <SmallLogoSpinner size={16} color="#fff" />
-                      ) : (
-                        <CheckCircle size={16} />
-                      )}
-                      Setujui
-                    </button>
-                    <button
-                      onClick={() => handleAction(req.id, 'reject')}
-                      disabled={actionLoading === `${req.id}-reject`}
-                      className="flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white rounded-lg text-sm font-medium transition-colors"
-                    >
-                      {actionLoading === `${req.id}-reject` ? (
-                        <SmallLogoSpinner size={16} color="#fff" />
-                      ) : (
-                        <XCircle size={16} />
-                      )}
-                      Tolak
-                    </button>
+                    {changeSummary ? (
+                      <Link
+                        href={`/approvals/${req.id}`}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+                      >
+                        Lihat Perubahan
+                      </Link>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => handleAction(req.id, 'approve')}
+                          disabled={actionLoading === `${req.id}-approve`}
+                          className="flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white rounded-lg text-sm font-medium transition-colors"
+                        >
+                          {actionLoading === `${req.id}-approve` ? (
+                            <SmallLogoSpinner size={16} color="#fff" />
+                          ) : (
+                            <CheckCircle size={16} />
+                          )}
+                          Setujui
+                        </button>
+                        <button
+                          onClick={() => handleAction(req.id, 'reject')}
+                          disabled={actionLoading === `${req.id}-reject`}
+                          className="flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white rounded-lg text-sm font-medium transition-colors"
+                        >
+                          {actionLoading === `${req.id}-reject` ? (
+                            <SmallLogoSpinner size={16} color="#fff" />
+                          ) : (
+                            <XCircle size={16} />
+                          )}
+                          Tolak
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -172,7 +194,8 @@ export default function ApprovalsPage() {
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </PageContainer>

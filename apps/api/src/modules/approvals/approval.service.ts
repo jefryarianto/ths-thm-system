@@ -11,11 +11,46 @@ import { ScopeHelper } from '../../common/utils/scope-helpers';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PersistentAuditService } from '../../common/services/persistent-audit.service';
 import { EventBusService } from '../../common/services/event-bus.service';
+import { MemberChangeSnapshot, SnapshotChange } from './member-change-snapshot';
 
 export interface SubmitApprovalDto {
   requestType: 'member_create' | 'member_update' | 'claim' | 'letter' | 'certificate' | 'berita';
   itemId: string;
   note?: string;
+}
+
+const USER_SNAPSHOT_FIELDS = ['namaLengkap', 'email'];
+const ANGGOTA_SNAPSHOT_FIELDS = [
+  'namaLengkap',
+  'email',
+  'noHp',
+  'noHpNormalized',
+  'alamat',
+  'tempatLahir',
+  'tanggalLahir',
+  'pekerjaan',
+  'pelantikan',
+  'fotoPath',
+];
+
+function isMemberChangeSnapshot(payload: unknown): payload is MemberChangeSnapshot {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    (payload as { kind?: unknown }).kind === 'member_profile_update'
+  );
+}
+
+function pickSnapshotFields(
+  values: Record<string, unknown>,
+  fields: string[],
+): Record<string, unknown> {
+  return fields.reduce<Record<string, unknown>>((picked, field) => {
+    if (values[field] !== undefined) {
+      picked[field] = values[field];
+    }
+    return picked;
+  }, {});
 }
 
 @Injectable()
@@ -96,6 +131,156 @@ export class ApprovalService {
     return { id: request.id, status: request.status };
   }
 
+  async upsertMemberProfilePending(input: {
+    userId: string;
+    anggotaId: string;
+    snapshot: MemberChangeSnapshot;
+  }): Promise<{ approvalId: string; status: 'pending'; updated: boolean }> {
+    const levels = await this.prisma.approvalLevel.findMany({
+      where: { isActive: true },
+      orderBy: { order: 'asc' },
+    });
+
+    if (levels.length === 0) {
+      throw new ForbiddenException('Level persetujuan belum dikonfigurasi');
+    }
+
+    const existing = await this.prisma.approvalRequest.findFirst({
+      where: { requestType: 'member_update', itemId: input.anggotaId, status: 'pending' },
+      include: { levels: true },
+    });
+
+    const levelData = levels.map((level) => ({
+      requestId: '',
+      approvalLevelId: level.id,
+      status: 'pending',
+    }));
+
+    if (existing) {
+      return this.updateExistingMemberProfilePending(existing, input, levels, levelData);
+    }
+
+    let request;
+    try {
+      request = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.approvalRequest.create({
+          data: {
+            requestType: 'member_update',
+            itemId: input.anggotaId,
+            submittedBy: input.userId,
+            status: 'pending',
+            payload: input.snapshot as any,
+          },
+        });
+
+        await tx.approvalRequestLevel.createMany({
+          data: levelData.map((level) => ({ ...level, requestId: created.id })),
+        });
+
+        return created;
+      });
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'P2002') {
+        const raced = await this.prisma.approvalRequest.findFirst({
+          where: { requestType: 'member_update', itemId: input.anggotaId, status: 'pending' },
+          include: { levels: true },
+        });
+        if (raced) {
+          return this.updateExistingMemberProfilePending(raced, input, levels, levelData);
+        }
+      }
+      throw error;
+    }
+
+    await this.notifyApprovers(request.id, levels[0].id, undefined, 'member_update');
+    this.audit('APPROVAL_SUBMIT', request.id, input.userId, {
+      requestType: 'member_update',
+      itemId: input.anggotaId,
+    });
+
+    return { approvalId: request.id, status: 'pending', updated: false };
+  }
+
+  private async updateExistingMemberProfilePending(
+    existing: any,
+    input: {
+      userId: string;
+      anggotaId: string;
+      snapshot: MemberChangeSnapshot;
+    },
+    levels: Array<{ id: string }>,
+    levelData: Array<{ requestId: string; approvalLevelId: string; status: string }>,
+  ): Promise<{ approvalId: string; status: 'pending'; updated: boolean }> {
+    let stagedPhotoToDelete: string | null = null;
+    if (isMemberChangeSnapshot(existing.payload)) {
+      const previousAfter = existing.payload.photo?.afterPath ?? null;
+      const nextAfter = input.snapshot.photo?.afterPath ?? null;
+      if (previousAfter && previousAfter !== nextAfter) {
+        stagedPhotoToDelete = previousAfter;
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.approvalRequest.update({
+        where: { id: existing.id },
+        data: {
+          payload: input.snapshot as any,
+          submittedBy: input.userId,
+          status: 'pending',
+          completedAt: null,
+        },
+      });
+      await tx.approvalRequestLevel.deleteMany({ where: { requestId: existing.id } });
+      await tx.approvalRequestLevel.createMany({
+        data: levelData.map((level) => ({ ...level, requestId: existing.id })),
+      });
+    });
+
+    if (stagedPhotoToDelete) {
+      this.deleteStoredPhoto(stagedPhotoToDelete);
+    }
+
+    const previousLevels: Array<{ status: string; approvalLevelId: string }> =
+      existing.levels ?? [];
+    const resetLevels = previousLevels.filter((level) => level.status !== 'pending');
+    for (const level of resetLevels) {
+      await this.notifyApprovers(existing.id, level.approvalLevelId, undefined, 'member_update');
+    }
+    if (resetLevels.length === 0) {
+      await this.notifyApprovers(existing.id, levels[0].id, undefined, 'member_update');
+    }
+
+    this.audit('APPROVAL_RESUBMIT', existing.id, input.userId, {
+      anggotaId: input.anggotaId,
+      changes: (input.snapshot.changes ?? []).length,
+    });
+
+    return { approvalId: existing.id, status: 'pending', updated: true };
+  }
+
+  async findMemberPending(anggotaId: string): Promise<{
+    approvalId: string;
+    submittedAt: string;
+    updatedAt: string;
+    changes: SnapshotChange[];
+  } | null> {
+    const request = await this.prisma.approvalRequest.findFirst({
+      where: { requestType: 'member_update', itemId: anggotaId, status: 'pending' },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!request || !isMemberChangeSnapshot(request.payload)) {
+      return null;
+    }
+
+    return {
+      approvalId: request.id,
+      submittedAt: new Date(request.createdAt).toISOString(),
+      updatedAt: new Date(request.updatedAt ?? request.createdAt).toISOString(),
+      changes: request.payload.changes,
+    };
+  }
+
   async approve(requestId: string, userId: string, note?: string, scope?: UserScope) {
     const request = await this.prisma.approvalRequest.findUnique({
       where: { id: requestId },
@@ -110,6 +295,8 @@ export class ApprovalService {
     // Find current pending level (first one)
     const currentLevel = request.levels.find((l) => l.status === 'pending');
     if (!currentLevel) throw new ForbiddenException('Semua level sudah diproses');
+
+    let photoToDelete: string | null = null;
 
     // Approve current level + (bila final) set status request dalam satu transaksi
     await this.prisma.$transaction(async (tx) => {
@@ -130,16 +317,19 @@ export class ApprovalService {
           where: { id: requestId },
           data: { status: 'approved', completedAt: new Date() },
         });
+        photoToDelete = await this.finalizeApproval(request, userId, tx);
       }
     });
+
+    if (photoToDelete) {
+      this.deleteStoredPhoto(photoToDelete);
+    }
 
     const remainingLevels = request.levels.filter(
       (l) => l.status === 'pending' && l.approvalLevelId !== currentLevel.approvalLevelId,
     );
 
     if (remainingLevels.length === 0) {
-      // All approved — finalize
-      await this.finalizeApproval(request, userId);
       this.logger.log(`Approval completed: ${requestId}`);
       this.audit('APPROVAL_APPROVE', requestId, userId, { finalized: true, note });
       // Notify submitter for berita approval
@@ -204,6 +394,24 @@ export class ApprovalService {
 
     this.logger.log(`Approval rejected: ${requestId}`);
     this.audit('APPROVAL_REJECT', requestId, userId, { note });
+
+    if (request.requestType === 'member_update') {
+      if (isMemberChangeSnapshot(request.payload)) {
+        this.discardMemberProfileSnapshot(request.payload);
+      }
+      if (this.notificationsService) {
+        this.notificationsService
+          .send(request.submittedBy, {
+            judul: '❌ Perubahan Data Ditolak',
+            isi: `Perubahan data Anda ditolak${note ? ` (alasan: ${note})` : ''}. Data yang berlaku tetap seperti sebelumnya.`,
+            tipe: 'approval_result',
+            data: { screen: 'profile' },
+          })
+          .catch((err) =>
+            this.logger.error(`Failed to notify member_update rejection: ${err.message}`),
+          );
+      }
+    }
 
     // Notify submitter for berita rejection
     if (request.requestType === 'berita' && this.notificationsService) {
@@ -310,52 +518,131 @@ export class ApprovalService {
     return labels[type] || type;
   }
 
-  private async finalizeApproval(request: { requestType: string; itemId: string }, userId: string) {
-    // Auto-execute based on request type
+  private async finalizeApproval(
+    request: { requestType: string; itemId: string; payload?: unknown },
+    userId: string,
+    tx: any = this.prisma,
+  ): Promise<string | null> {
     switch (request.requestType) {
       case 'member_create':
-        await this.prisma.anggota.update({
+        await tx.anggota.update({
           where: { id: request.itemId },
           data: { statusValidasi: 'approved', statusKeanggotaan: 'aktif' },
         });
-        // Notify the member that their account has been approved
         await this.notifyMemberApproved(request.itemId);
         break;
-      case 'member_update':
-        // Approve data update — set statusValidasi to approved
-        await this.prisma.anggota.update({
-          where: { id: request.itemId },
-          data: { statusValidasi: 'approved', statusData: 'complete' },
-        });
-        // Notify the member that their data has been approved
+      case 'member_update': {
+        let photoToDelete: string | null = null;
+        if (isMemberChangeSnapshot(request.payload)) {
+          photoToDelete = await this.applyMemberProfileSnapshot(
+            request.itemId,
+            request.payload,
+            userId,
+            tx,
+          );
+        } else {
+          await tx.anggota.update({
+            where: { id: request.itemId },
+            data: { statusValidasi: 'approved', statusData: 'complete' },
+          });
+        }
         await this.notifyMemberApproved(request.itemId);
         this.eventBus?.emit('approval:member_update:approved', {
           anggotaId: request.itemId,
           userId,
         });
-        break;
+        return photoToDelete;
+      }
       case 'claim':
-        await this.prisma.klaim.update({
+        await tx.klaim.update({
           where: { id: request.itemId },
           data: { status: 'disetujui' },
         });
         break;
       case 'letter':
-        await this.prisma.suratKeluar.update({
+        await tx.suratKeluar.update({
           where: { id: request.itemId },
           data: { status: 'terkirim' },
         });
         break;
       case 'berita':
-        // Set isVisible ke true ketika berita disetujui
-        await this.prisma.berita.update({
+        await tx.berita.update({
           where: { id: request.itemId },
           data: { isVisible: true },
         });
         break;
       case 'certificate':
-        // Certificate generation handled by documents service
         break;
+    }
+    return null;
+  }
+
+  private async applyMemberProfileSnapshot(
+    anggotaId: string,
+    snapshot: MemberChangeSnapshot,
+    userId: string,
+    tx: any,
+  ): Promise<string | null> {
+    const userData = pickSnapshotFields(snapshot.after.User, USER_SNAPSHOT_FIELDS);
+    const anggotaData = pickSnapshotFields(snapshot.after.Anggota, ANGGOTA_SNAPSHOT_FIELDS);
+
+    if (Object.keys(userData).length > 0) {
+      await tx.user.update({ where: { id: snapshot.userId }, data: userData });
+    }
+
+    await tx.anggota.update({
+      where: { id: anggotaId },
+      data: {
+        ...anggotaData,
+        statusValidasi: 'approved',
+        statusData: snapshot.statusData.after,
+        missingFields: snapshot.statusData.missingFieldsAfter,
+      },
+    });
+
+    const photoToDelete =
+      snapshot.photo?.beforePath && snapshot.photo.beforePath !== snapshot.photo.afterPath
+        ? snapshot.photo.beforePath
+        : null;
+
+    await tx.dataRevision.create({
+      data: {
+        entity: 'Anggota',
+        entityId: anggotaId,
+        action: 'UPDATE',
+        before: snapshot.before as any,
+        after: snapshot.after as any,
+        diff: snapshot.changes as any,
+        changedById: userId,
+      },
+    });
+
+    return photoToDelete;
+  }
+
+  private discardMemberProfileSnapshot(snapshot: MemberChangeSnapshot) {
+    if (snapshot.photo?.afterPath) {
+      this.deleteStoredPhoto(snapshot.photo.afterPath);
+    }
+  }
+
+  private deleteStoredPhoto(filename: string) {
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const uploadDir = process.env.UPLOAD_DIR || './uploads';
+      const base = path.basename(filename);
+      const candidates = [
+        path.join(uploadDir, base),
+        path.join(uploadDir, `${base}.bg.png`),
+      ];
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+          fs.unlinkSync(candidate);
+        }
+      }
+    } catch {
+      return;
     }
   }
 

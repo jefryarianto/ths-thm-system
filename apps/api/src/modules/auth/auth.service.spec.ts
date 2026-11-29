@@ -21,8 +21,24 @@ jest.mock('../../common/utils/totp.util', () => ({
   totpQrDataUrl: jest.fn(() => Promise.resolve('data:image/png;base64,xxxx')),
 }));
 
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return { ...actual, unlinkSync: jest.fn() };
+});
+
+jest.mock('../../common/utils/photo-bg.util', () => ({
+  removePhotoBackground: jest.fn().mockResolvedValue(Buffer.from('bg')),
+}));
+
+jest.mock('../../common/utils/image-upload.util', () => ({
+  ...jest.requireActual('../../common/utils/image-upload.util'),
+  validateImageMagicBytes: jest.fn(() => true),
+}));
+
 import bcrypt from 'bcryptjs';
+import { unlinkSync } from 'fs';
 import { verifyTotpCode } from '../../common/utils/totp.util';
+import { validateImageMagicBytes } from '../../common/utils/image-upload.util';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -85,6 +101,10 @@ describe('AuthService', () => {
 
   const mockApproval = {
     submit: jest.fn().mockResolvedValue(undefined),
+    upsertMemberProfilePending: jest
+      .fn()
+      .mockResolvedValue({ approvalId: 'req-1', status: 'pending', updated: false }),
+    findMemberPending: jest.fn().mockResolvedValue(null),
   };
 
   const mockMailService = {
@@ -123,12 +143,21 @@ describe('AuthService', () => {
 
     service = module.get<AuthService>(AuthService);
     jest.clearAllMocks();
+    mockPrisma.user.findFirst.mockResolvedValue(null);
     // Re-mock bcrypt methods after clearAllMocks
     (bcrypt.compare as jest.Mock).mockResolvedValue(true);
     (bcrypt.hash as jest.Mock).mockResolvedValue('$2b$12$hashedpassword');
     mockJwt.sign.mockReturnValue('mock-jwt-token');
     mockJwt.verify.mockReset();
     mockApproval.submit.mockResolvedValue(undefined);
+    mockApproval.upsertMemberProfilePending.mockResolvedValue({
+      approvalId: 'req-1',
+      status: 'pending',
+      updated: false,
+    });
+    mockApproval.findMemberPending.mockResolvedValue(null);
+    (validateImageMagicBytes as jest.Mock).mockReturnValue(true);
+    (unlinkSync as jest.Mock).mockClear();
     mockPrisma.notifikasi.deleteMany.mockResolvedValue({ count: 0 });
     // Default: fallback nama tidak menemukan anggota (agar test lama tetap pass)
     mockPrisma.anggota.findMany.mockResolvedValue([]);
@@ -650,6 +679,36 @@ describe('AuthService', () => {
       expect(result.email).toBe('test@ths-thm.org');
     });
 
+    it('includes pendingApproval from ApprovalService', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
+        noHp: '081234567890',
+      });
+      mockApproval.findMemberPending.mockResolvedValue({
+        approvalId: 'req-1',
+        submittedAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T01:00:00.000Z',
+        changes: [
+          {
+            entity: 'Anggota',
+            field: 'noHp',
+            label: 'No. HP',
+            before: '081234567890',
+            after: '081398765432',
+          },
+        ],
+      });
+
+      const result = await service.getProfile('u1');
+
+      expect(mockApproval.findMemberPending).toHaveBeenCalledWith('a1');
+      expect((result as Record<string, unknown>).pendingApproval).toEqual(
+        expect.objectContaining({ approvalId: 'req-1' }),
+      );
+    });
+
     it('should throw NotFoundException when user not found', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(null);
       await expect(service.getProfile('nonexistent')).rejects.toThrow(NotFoundException);
@@ -657,6 +716,68 @@ describe('AuthService', () => {
   });
 
   describe('updateProfile', () => {
+    it('stages changes without writing User or Anggota', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
+        namaLengkap: 'Test User',
+        noHp: '081234567890',
+        alamat: 'Jl. Lama',
+        tempatLahir: 'Bandung',
+        tanggalLahir: new Date('1999-01-01'),
+        pekerjaan: null,
+        pelantikan: null,
+        fotoPath: null,
+        statusData: 'complete',
+      });
+
+      const result = await service.updateProfile('u1', {
+        namaLengkap: 'Updated Name',
+        noHp: '081398765432',
+      });
+
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      expect(mockApproval.submit).not.toHaveBeenCalled();
+      expect(mockApproval.upsertMemberProfilePending).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          anggotaId: 'a1',
+          snapshot: expect.objectContaining({
+            kind: 'member_profile_update',
+            changes: expect.arrayContaining([
+              expect.objectContaining({
+                entity: 'User',
+                field: 'namaLengkap',
+                after: 'Updated Name',
+              }),
+              expect.objectContaining({
+                entity: 'Anggota',
+                field: 'noHp',
+                after: '081398765432',
+              }),
+            ]),
+          }),
+        }),
+      );
+      expect(result.namaLengkap).toBe('Updated Name');
+    });
+
+    it('refuses to stage an email already used by another user', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      mockPrisma.user.findFirst.mockResolvedValue({
+        id: 'u2',
+        email: 'taken@ths-thm.org',
+      });
+
+      await expect(service.updateProfile('u1', { email: 'taken@ths-thm.org' })).rejects.toThrow(
+        ConflictException,
+      );
+      expect(mockApproval.upsertMemberProfilePending).not.toHaveBeenCalled();
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+
     it('should update user profile fields', async () => {
       mockPrisma.user.update.mockResolvedValue({
         ...mockUser,
@@ -676,17 +797,16 @@ describe('AuthService', () => {
       const result = await service.updateProfile('u1', { email: 'updated@ths-thm.org' });
     });
 
-    it('syncs pekerjaan and pelantikan to Anggota and submits profile approval', async () => {
-      mockPrisma.user.update.mockResolvedValue(mockUser);
-      mockPrisma.anggota.findFirst.mockResolvedValue({ id: 'a1', email: 'test@ths-thm.org' });
-      mockPrisma.anggota.update.mockResolvedValue({});
-      mockPrisma.anggota.findUnique.mockResolvedValue({
+    it('stages pekerjaan and pelantikan without submitting legacy approval', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
         namaLengkap: 'Test User',
         tempatLahir: 'Jakarta',
         tanggalLahir: new Date('2000-01-15'),
         alamat: 'Jl. Test',
         noHp: '081234567890',
-        email: 'test@ths-thm.org',
       });
 
       await service.updateProfile('u1', {
@@ -694,27 +814,32 @@ describe('AuthService', () => {
         pelantikan: '12 JULI 2020',
       } as UpdateProfileDto & { pekerjaan: string; pelantikan: string });
 
-      expect(mockPrisma.anggota.update).toHaveBeenCalledWith({
-        where: { id: 'a1' },
-        data: expect.objectContaining({
-          pekerjaan: 'Guru',
-          pelantikan: '12 JULI 2020',
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      expect(mockApproval.submit).not.toHaveBeenCalled();
+      expect(mockApproval.upsertMemberProfilePending).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          anggotaId: 'a1',
+          snapshot: expect.objectContaining({
+            after: expect.objectContaining({
+              Anggota: expect.objectContaining({
+                pekerjaan: 'Guru',
+                pelantikan: '12 JULI 2020',
+              }),
+            }),
+          }),
         }),
-      });
-      expect(mockApproval.submit).toHaveBeenCalledWith(
-        { requestType: 'member_update', itemId: 'a1' },
-        'u1',
       );
     });
 
-    it('should sync profile fields to Anggota model when noHp is provided', async () => {
+    it('should stage profile fields to snapshot when noHp is provided', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(mockUser);
-      mockPrisma.user.update.mockResolvedValue({
-        ...mockUser,
-        namaLengkap: 'Anggota User',
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
+        namaLengkap: 'Test User',
+        noHp: null,
       });
-      mockPrisma.anggota.findFirst.mockResolvedValue({ id: 'a1', email: 'test@ths-thm.org' });
-      mockPrisma.anggota.update.mockResolvedValue({});
 
       const result = await service.updateProfile('u1', {
         namaLengkap: 'Anggota User',
@@ -722,44 +847,46 @@ describe('AuthService', () => {
         alamat: 'Jl. Test No. 123',
       });
 
-      // Should find Anggota by user email (baris soft-deleted dikecualikan)
       expect(mockPrisma.anggota.findFirst).toHaveBeenCalledWith({
         where: { email: 'test@ths-thm.org', deletedAt: null },
       });
-      // Should update Anggota with profile fields
-      expect(mockPrisma.anggota.update).toHaveBeenCalledWith({
-        where: { id: 'a1' },
-        data: expect.objectContaining({
-          namaLengkap: 'Anggota User',
-          noHp: '081234567890',
-          noHpNormalized: '081234567890',
-          alamat: 'Jl. Test No. 123',
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      expect(mockApproval.upsertMemberProfilePending).toHaveBeenCalledWith(
+        expect.objectContaining({
+          snapshot: expect.objectContaining({
+            after: expect.objectContaining({
+              Anggota: expect.objectContaining({
+                namaLengkap: 'Anggota User',
+                noHp: '081234567890',
+                noHpNormalized: '081234567890',
+                alamat: 'Jl. Test No. 123',
+              }),
+            }),
+          }),
         }),
-      });
+      );
+      expect(result.namaLengkap).toBe('Anggota User');
     });
 
     it('should handle tanggalLahir conversion to Date', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(mockUser);
-      mockPrisma.user.update.mockResolvedValue(mockUser);
-      mockPrisma.anggota.findFirst.mockResolvedValue({ id: 'a1', email: 'test@ths-thm.org' });
-      mockPrisma.anggota.update.mockResolvedValue({});
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
+        namaLengkap: 'Test User',
+        tempatLahir: 'Bandung',
+        tanggalLahir: new Date('1999-01-01'),
+      });
 
-      const result = await service.updateProfile('u1', {
+      await service.updateProfile('u1', {
         tempatLahir: 'Jakarta',
         tanggalLahir: '2000-01-15',
       });
 
-      // Verify tanggalLahir is converted to Date object
-      expect(mockPrisma.anggota.update).toHaveBeenCalledWith({
-        where: { id: 'a1' },
-        data: expect.objectContaining({
-          tempatLahir: 'Jakarta',
-          tanggalLahir: expect.any(Date),
-        }),
-      });
-      // Verify date value
-      const updateCall = mockPrisma.anggota.update.mock.calls[0][0];
-      const date = updateCall.data.tanggalLahir as Date;
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      const snapshotCall = mockApproval.upsertMemberProfilePending.mock.calls[0][0];
+      const date = snapshotCall.snapshot.after.Anggota.tanggalLahir as Date;
+      expect(date).toBeInstanceOf(Date);
       expect(date.toISOString()).toContain('2000-01-15');
     });
 
@@ -781,34 +908,36 @@ describe('AuthService', () => {
       expect(mockPrisma.anggota.findMany).toHaveBeenCalled();
     });
 
-    it('should sync Anggota via nama fallback when email tidak cocok tapi nama unik & email kosong', async () => {
+    it('should stage Anggota via nama fallback when email tidak cocok tapi nama unik & email kosong', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(mockUser);
-      mockPrisma.user.update.mockResolvedValue({ ...mockUser, namaLengkap: 'Anggota User' });
-      // Email tidak cocok, tapi ada anggota bernama sama dengan email kosong (hasil import CSV)
       mockPrisma.anggota.findFirst.mockResolvedValue(null);
       mockPrisma.anggota.findMany.mockResolvedValue([
-        { id: 'a9', email: null, namaLengkap: 'Anggota User' },
+        { id: 'a9', email: null, namaLengkap: 'Test User' },
       ]);
-      mockPrisma.anggota.update.mockResolvedValue({});
 
       await service.updateProfile('u1', {
         namaLengkap: 'Anggota User',
         noHp: '081234567890',
       });
 
-      // Fallback nama harus memfilter hanya anggota ber-email kosong
-      // (dan bukan anggota yang sudah soft-deleted)
       expect(mockPrisma.anggota.findMany).toHaveBeenCalledWith({
         where: {
-          namaLengkap: { equals: 'Anggota User', mode: 'insensitive' },
+          namaLengkap: { equals: 'Test User', mode: 'insensitive' },
           OR: [{ email: null }, { email: '' }],
           deletedAt: null,
         },
       });
-      expect(mockPrisma.anggota.update).toHaveBeenCalledWith({
-        where: { id: 'a9' },
-        data: expect.objectContaining({ noHp: '081234567890' }),
-      });
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      expect(mockApproval.upsertMemberProfilePending).toHaveBeenCalledWith(
+        expect.objectContaining({
+          anggotaId: 'a9',
+          snapshot: expect.objectContaining({
+            after: expect.objectContaining({
+              Anggota: expect.objectContaining({ noHp: '081234567890' }),
+            }),
+          }),
+        }),
+      );
     });
 
     it('should not try to update Anggota when only core User fields change', async () => {
@@ -822,6 +951,44 @@ describe('AuthService', () => {
 
       // Should not update Anggota
       expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('uploadMyPhoto', () => {
+    it('stages fotoPath without writing Anggota', async () => {
+      const file = {
+        path: '/tmp/photo.png',
+        filename: 'photo.png',
+        mimetype: 'image/png',
+        size: 100,
+      } as Express.Multer.File;
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      mockPrisma.anggota.findFirst.mockResolvedValue({
+        id: 'a1',
+        email: 'test@ths-thm.org',
+        namaLengkap: 'Test User',
+        noHp: '081234567890',
+        alamat: 'Jl. Lama',
+        tempatLahir: 'Bandung',
+        tanggalLahir: new Date('1999-01-01'),
+        fotoPath: 'old.png',
+        statusData: 'complete',
+      });
+
+      const result = await service.uploadMyPhoto('u1', file);
+
+      expect(mockPrisma.anggota.update).not.toHaveBeenCalled();
+      expect(mockApproval.upsertMemberProfilePending).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          anggotaId: 'a1',
+          snapshot: expect.objectContaining({
+            kind: 'member_profile_update',
+            photo: { beforePath: 'old.png', afterPath: 'photo.png' },
+          }),
+        }),
+      );
+      expect(result.message).toContain('persetujuan');
     });
   });
 

@@ -29,6 +29,7 @@ import {
   ForceChangePasswordDto,
 } from './dto/auth.dto';
 import { ApprovalService } from '../approvals/approval.service';
+import { buildMemberChangeSnapshot } from '../approvals/member-change-snapshot';
 import { validateImageMagicBytes } from '../../common/utils/image-upload.util';
 import {
   generateTotpSecret,
@@ -866,6 +867,7 @@ export class AuthService {
     try {
       const prisma = this.prisma;
       const select = {
+        id: true,
         noHp: true,
         alamat: true,
         tempatLahir: true,
@@ -894,6 +896,10 @@ export class AuthService {
         if (anggota.tempatLahir) target.tempatLahir = anggota.tempatLahir;
         if (anggota.tanggalLahir) target.tanggalLahir = anggota.tanggalLahir;
         if (anggota.fotoPath) target.fotoPath = anggota.fotoPath;
+        if (this.approvalService) {
+          const pendingApproval = await this.approvalService.findMemberPending(anggota.id);
+          if (pendingApproval) target.pendingApproval = pendingApproval;
+        }
       }
     } catch {
       // Non-critical — field profil anggota opsional
@@ -903,40 +909,32 @@ export class AuthService {
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
-    // Update User model (only fields that exist on the User schema)
-    const userData: Record<string, unknown> = {};
-    if (dto.namaLengkap) userData.namaLengkap = dto.namaLengkap;
-    if (dto.email) userData.email = dto.email;
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User tidak ditemukan');
 
-    const user = await this.prisma.user.update({ where: { id: userId }, data: userData });
+    if (dto.email && dto.email.toLowerCase() !== user.email?.toLowerCase()) {
+      const emailOwner = await this.prisma.user.findFirst({
+        where: { email: dto.email, id: { not: userId } },
+        select: { id: true },
+      });
+      if (emailOwner) throw new ConflictException('Email sudah terdaftar');
+    }
 
-    // Update Anggota model (profile fields like noHp, alamat, tempatLahir, tanggalLahir)
-    // Only triggers when profile-specific fields are provided
-    const hasAnggotaFields =
+    const proposedUser: Record<string, unknown> = { ...user };
+    if (dto.namaLengkap) proposedUser.namaLengkap = dto.namaLengkap;
+    if (dto.email) proposedUser.email = dto.email;
+
+    const hasChanges =
+      dto.namaLengkap !== undefined ||
+      dto.email !== undefined ||
       dto.noHp !== undefined ||
       dto.alamat !== undefined ||
       dto.tempatLahir !== undefined ||
       dto.tanggalLahir !== undefined ||
       dto.pekerjaan !== undefined ||
       dto.pelantikan !== undefined;
-    // hasUserFields not needed here — handled by hasAnggotaFields logic
 
-    if (hasAnggotaFields) {
-      const anggotaData: Record<string, unknown> = {};
-      if (dto.namaLengkap) anggotaData.namaLengkap = dto.namaLengkap;
-      if (dto.noHp !== undefined) {
-        anggotaData.noHp = dto.noHp;
-        anggotaData.noHpNormalized = normalizePhone(dto.noHp);
-      }
-      if (dto.alamat !== undefined) anggotaData.alamat = dto.alamat;
-      if (dto.tempatLahir) anggotaData.tempatLahir = dto.tempatLahir;
-      if (dto.tanggalLahir) anggotaData.tanggalLahir = new Date(dto.tanggalLahir);
-      if (dto.email !== undefined) anggotaData.email = dto.email;
-      if (dto.pekerjaan !== undefined) anggotaData.pekerjaan = dto.pekerjaan;
-      if (dto.pelantikan !== undefined) anggotaData.pelantikan = dto.pelantikan;
-
-      // Cocokkan via email; fallback via nama lengkap untuk anggota yang email-nya
-      // kosong (hasil import CSV) dan unik — supaya profil tetap tersinkron.
+    if (hasChanges) {
       let anggota = await this.prisma.anggota.findFirst({
         where: { email: user.email, deletedAt: null },
       });
@@ -952,78 +950,98 @@ export class AuthService {
       }
 
       if (anggota) {
-        await this.prisma.anggota.update({
-          where: { id: anggota.id },
-          data: anggotaData,
+        const proposedAnggota: Record<string, unknown> = { ...anggota };
+        if (dto.namaLengkap) proposedAnggota.namaLengkap = dto.namaLengkap;
+        if (dto.noHp !== undefined) {
+          proposedAnggota.noHp = dto.noHp;
+          proposedAnggota.noHpNormalized = normalizePhone(dto.noHp);
+        }
+        if (dto.alamat !== undefined) proposedAnggota.alamat = dto.alamat;
+        if (dto.tempatLahir) proposedAnggota.tempatLahir = dto.tempatLahir;
+        if (dto.tanggalLahir) proposedAnggota.tanggalLahir = new Date(dto.tanggalLahir);
+        if (dto.email !== undefined) proposedAnggota.email = dto.email;
+        if (dto.pekerjaan !== undefined) proposedAnggota.pekerjaan = dto.pekerjaan;
+        if (dto.pelantikan !== undefined) proposedAnggota.pelantikan = dto.pelantikan;
+
+        const missingFields = calculateMissingFields(proposedAnggota);
+        const snapshot = buildMemberChangeSnapshot({
+          userId,
+          anggotaId: anggota.id,
+          currentUser: user as unknown as Record<string, unknown>,
+          currentAnggota: anggota as unknown as Record<string, unknown>,
+          proposedUser,
+          proposedAnggota,
+          proposedStatusData: {
+            after: missingFields.length > 0 ? 'incomplete' : 'complete',
+            missingFieldsAfter: missingFields,
+          },
         });
 
-        // Recalculate missing fields and trigger approval workflow
-        await this.triggerProfileApproval(anggota.id, userId);
+        if (snapshot.changes.length > 0 && this.approvalService) {
+          await this.approvalService.upsertMemberProfilePending({
+            userId,
+            anggotaId: anggota.id,
+            snapshot,
+          });
+        }
       } else {
         this.logger.warn(
-          `updateProfile: No Anggota record found for user ${userId} (email: ${user.email}) — profile fields not synced`,
+          `updateProfile: No Anggota record found for user ${userId} (email: ${user.email}) — perubahan tidak diajukan`,
         );
       }
     }
 
-    return this.sanitizeUser(user);
+    return this.sanitizeUser(proposedUser as unknown as User);
   }
 
-  /**
-   * Upload foto profil sendiri (mobile): simpan ke uploads, update `anggota.fotoPath`,
-   * dan generate versi tanpa background (`.bg.png`) ala SIM untuk kartu.
-   */
   async uploadMyPhoto(userId: string, file?: Express.Multer.File) {
     if (!file) {
       throw new BadRequestException('File foto harus diupload');
     }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { unlinkSync } = require('fs');
-    if (!validateImageMagicBytes(file.path)) {
+    const cleanup = () => {
       try {
         unlinkSync(file.path);
       } catch {
         /* best-effort */
       }
+      try {
+        unlinkSync(`${file.path}.bg.png`);
+      } catch {
+        /* best-effort */
+      }
+    };
+
+    if (!validateImageMagicBytes(file.path)) {
+      cleanup();
       throw new BadRequestException('File tidak valid: format gambar tidak dikenali.');
     }
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
-      try {
-        unlinkSync(file.path);
-      } catch {
-        /* best-effort */
-      }
+      cleanup();
       throw new NotFoundException('User tidak ditemukan');
     }
 
-    // Cocokkan anggota via email; fallback via nama lengkap (email kosong hasil import)
-    let anggota = await this.prisma.anggota.findFirst({ where: { email: user.email } });
+    let anggota = await this.prisma.anggota.findFirst({
+      where: { email: user.email, deletedAt: null },
+    });
     if (!anggota && user.namaLengkap?.trim()) {
       const byName = await this.prisma.anggota.findMany({
         where: {
           namaLengkap: { equals: user.namaLengkap.trim(), mode: 'insensitive' },
           OR: [{ email: null }, { email: '' }],
+          deletedAt: null,
         },
       });
       if (byName.length === 1) anggota = byName[0];
     }
     if (!anggota) {
-      try {
-        unlinkSync(file.path);
-      } catch {
-        /* best-effort */
-      }
+      cleanup();
       throw new NotFoundException('Data anggota tidak ditemukan. Hubungi admin.');
     }
 
-    await this.prisma.anggota.update({
-      where: { id: anggota.id },
-      data: { fotoPath: file.filename },
-    });
-
-    // Generate `.bg.png` (tanpa background) — non-critical, lazy middleware sebagai fallback
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const fs = require('fs');
@@ -1035,101 +1053,45 @@ export class AuthService {
       const out = await removePhotoBackground(fs.readFileSync(file.path));
       fs.writeFileSync(path.join(uploadDir, `${file.filename}.bg.png`), out);
     } catch {
-      // Non-critical
+      /* best-effort */
+    }
+
+    if (this.approvalService) {
+      try {
+        const proposedAnggota: Record<string, unknown> = {
+          ...anggota,
+          fotoPath: file.filename,
+        };
+        const missingFields = calculateMissingFields(proposedAnggota);
+        const snapshot = buildMemberChangeSnapshot({
+          userId,
+          anggotaId: anggota.id,
+          currentUser: user as unknown as Record<string, unknown>,
+          currentAnggota: anggota as unknown as Record<string, unknown>,
+          proposedUser: {},
+          proposedAnggota,
+          proposedStatusData: {
+            after: missingFields.length > 0 ? 'incomplete' : 'complete',
+            missingFieldsAfter: missingFields,
+          },
+          photo: { beforePath: anggota.fotoPath ?? null, afterPath: file.filename },
+        });
+        await this.approvalService.upsertMemberProfilePending({
+          userId,
+          anggotaId: anggota.id,
+          snapshot,
+        });
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
     }
 
     return {
       success: true,
       data: { fotoPath: file.filename, url: `/api/uploads/${file.filename}` },
-      message: 'Foto berhasil diupload',
+      message: 'Foto berhasil diupload dan menunggu persetujuan',
     };
-  }
-
-  /**
-   * After a member updates their own profile, recalculate completeness
-   * and trigger the multi-level approval workflow (ranting → wilayah → distrik).
-   */
-  private async triggerProfileApproval(anggotaId: string, userId: string): Promise<void> {
-    try {
-      const member = await this.prisma.anggota.findUnique({
-        where: { id: anggotaId },
-        select: {
-          namaLengkap: true,
-          tempatLahir: true,
-          tanggalLahir: true,
-          alamat: true,
-          noHp: true,
-          email: true,
-        },
-      });
-
-      if (!member) return;
-
-      // Use shared utility — only checks mobile-editable fields
-      const missingFields = calculateMissingFields(member as Record<string, unknown>);
-
-      const statusData = missingFields.length > 0 ? 'incomplete' : 'complete';
-
-      // Update statusData and missingFields
-      await this.prisma.anggota.update({
-        where: { id: anggotaId },
-        data: {
-          statusData,
-          missingFields: missingFields.length > 0 ? missingFields : undefined,
-        },
-      });
-
-      if (statusData === 'complete') {
-        // Data is complete → clear stale 'data_incomplete' notifications
-        // (notifikasi are stored under User.id — both legacy anggotaId and userId keys)
-        await this.prisma.notifikasi.deleteMany({
-          where: {
-            tipe: 'data_incomplete',
-            OR: [{ userId }, { userId: anggotaId }],
-          },
-        });
-
-        // Set statusValidasi to pending
-        await this.prisma.anggota.update({
-          where: { id: anggotaId },
-          data: { statusValidasi: 'pending' },
-        });
-
-        // Submit approval request
-        if (this.approvalService) {
-          await this.approvalService.submit(
-            { requestType: 'member_update', itemId: anggotaId },
-            userId,
-          );
-        }
-      } else {
-        // Data still incomplete → update existing 'data_incomplete' notification text
-        // so it always reflects the current missing fields (no stale messages)
-        const missingList = missingFields.map((f) => f.replace(/_/g, ' ')).join(', ');
-        const existing = await this.prisma.notifikasi.findFirst({
-          // notifikasi are stored under User.id — check both userId and legacy anggotaId keys
-          where: {
-            tipe: 'data_incomplete',
-            isRead: false,
-            OR: [{ userId }, { userId: anggotaId }],
-          },
-          orderBy: { createdAt: 'desc' },
-        });
-        if (existing) {
-          await this.prisma.notifikasi.update({
-            where: { id: existing.id },
-            data: {
-              judul: '📋 Data Anggota Belum Lengkap',
-              isi: `Data keanggotaan Anda masih belum lengkap. Segera lengkapi: ${missingList}.`,
-            },
-          });
-        }
-      }
-    } catch (error) {
-      this.logger.error(
-        `Failed to trigger profile approval for member ${anggotaId}: ${(error as Error).message}`,
-      );
-    }
   }
 
   async changePassword(userId: string, dto: ChangePasswordDto) {

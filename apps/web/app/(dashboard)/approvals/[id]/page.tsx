@@ -7,6 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import apiClient from '@/lib/api-client';
 import Breadcrumbs from '@/components/ui/breadcrumbs';
+import MemberChangeDiff from '@/components/approvals/member-change-diff';
 import { SmallLogoSpinner } from '@/components/ui/logo-spinner';
 import {
   ArrowLeft,
@@ -41,8 +42,10 @@ interface ApprovalDetail {
   status: string;
   submittedBy: string | null;
   createdAt: string;
+  updatedAt?: string;
   completedAt: string | null;
   levels: ApprovalLevel[];
+  payload?: unknown;
 }
 
 const statusConfig: Record<string, { label: string; color: string }> = {
@@ -227,6 +230,8 @@ export default function ApprovalDetailPage() {
         </div>
       </div>
 
+      <MemberChangeDiff payload={approval.payload} />
+
       {/* Action Buttons */}
       {isPending && (
         <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-4">
@@ -301,6 +306,19 @@ export default function ApprovalDetailPage() {
                 minute: '2-digit',
               })}
             />
+            {approval.updatedAt && approval.updatedAt !== approval.createdAt && (
+              <InfoRow
+                icon={Clock}
+                label="Diperbarui"
+                value={new Date(approval.updatedAt).toLocaleDateString('id-ID', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              />
+            )}
             {approval.completedAt && (
               <InfoRow
                 icon={Clock}

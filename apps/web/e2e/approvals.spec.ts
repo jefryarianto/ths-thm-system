@@ -17,7 +17,7 @@ test.describe('Approvals — /approvals', () => {
     const summaryBar = page.locator('text=Menunggu Persetujuan').first();
     await expect(summaryBar).toBeVisible({ timeout: 8000 });
     // Verify the count is rendered inside the SummaryBar component
-    await expect(page.locator('text=Menunggu Persetujuan').locator('..')).toContainText('2');
+    await expect(page.locator('text=Menunggu Persetujuan').locator('..')).toContainText('3');
   });
 
   test('renders pending approval request cards', async ({ page }) => {
@@ -54,5 +54,28 @@ test.describe('Approvals — /approvals', () => {
 
     await tolakBtn.click();
     await page.waitForTimeout(500);
+  });
+
+  test('shows member update summary and detail link without inline actions', async ({ page }) => {
+    await page.waitForTimeout(500);
+    const card = page
+      .locator('[data-testid="approval-card"]')
+      .filter({ hasText: 'member_update' });
+
+    await expect(card).toContainText('3 field diubah');
+    await expect(card.getByRole('link', { name: 'Lihat Perubahan' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Setujui' })).toHaveCount(0);
+  });
+
+  test('shows before and after diff on member update detail', async ({ page }) => {
+    await page.goto('/approvals/approval-3');
+
+    await expect(page.getByText('Belum diterapkan')).toBeVisible({ timeout: 8000 });
+    const updatedRow = page.getByText('Diperbarui').locator('..');
+    await expect(updatedRow).toBeVisible();
+    await expect(updatedRow).toContainText('29 November 2026');
+    await expect(page.getByRole('columnheader', { name: 'Sebelum' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Sesudah' })).toBeVisible();
+    await expect(page.getByText('Surabaya')).toBeVisible();
   });
 });

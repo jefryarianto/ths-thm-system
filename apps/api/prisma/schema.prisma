@@ -1702,7 +1702,9 @@ model ApprovalRequest {
   itemId      String
   submittedBy String                 @map("submitted_by")
   status      String                 @default("pending")
+  payload     Json?
   createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @updatedAt @map("updated_at")
   completedAt DateTime?              @map("completed_at")
   levels      ApprovalRequestLevel[]
 

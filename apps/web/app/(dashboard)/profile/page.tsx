@@ -16,7 +16,21 @@ import {
   KeyRound,
   RefreshCw,
   Upload,
+  Clock,
 } from 'lucide-react';
+
+interface PendingApprovalChange {
+  label: string;
+  before: string | null;
+  after: string | null;
+}
+
+interface PendingApproval {
+  approvalId: string;
+  submittedAt: string;
+  updatedAt: string;
+  changes: PendingApprovalChange[];
+}
 
 interface MeProfile {
   id: string;
@@ -28,6 +42,7 @@ interface MeProfile {
   alamat?: string | null;
   tempatLahir?: string | null;
   tanggalLahir?: string | null;
+  pendingApproval?: PendingApproval | null;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -62,7 +77,7 @@ export default function ProfilePage() {
   const [pwSaving, setPwSaving] = useState(false);
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const fetchProfile = async () => {
+  const fetchProfile = async (): Promise<MeProfile | null> => {
     setLoading(true);
     try {
       const { data: res } = await apiClient.get('/auth/me');
@@ -77,13 +92,15 @@ export default function ProfilePage() {
           email: res.data.email || '',
         });
         setError(null);
-      } else {
-        setError(res.message || 'Gagal memuat profil');
+        setLoading(false);
+        return res.data as MeProfile;
       }
+      setError(res.message || 'Gagal memuat profil');
     } catch {
       setError('Gagal memuat data profil. Silakan muat ulang halaman.');
     }
     setLoading(false);
+    return null;
   };
 
   useEffect(() => {
@@ -112,8 +129,13 @@ export default function ProfilePage() {
       }
 
       await apiClient.patch('/auth/me', payload);
-      setSaveMsg({ ok: true, text: 'Profil berhasil diperbarui' });
-      await fetchProfile();
+      const updatedProfile = await fetchProfile();
+      setSaveMsg({
+        ok: true,
+        text: updatedProfile?.pendingApproval
+          ? 'Menunggu persetujuan'
+          : 'Profil berhasil diperbarui',
+      });
       setTimeout(() => setSaveMsg(null), 4000);
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -135,8 +157,13 @@ export default function ProfilePage() {
       });
       const data = await res.json();
       if (data.success) {
-        setSaveMsg({ ok: true, text: 'Foto profil berhasil diperbarui' });
-        await fetchProfile();
+        const updatedProfile = await fetchProfile();
+        setSaveMsg({
+          ok: true,
+          text: updatedProfile?.pendingApproval
+            ? 'Menunggu persetujuan'
+            : 'Foto profil berhasil diperbarui',
+        });
         setTimeout(() => setSaveMsg(null), 4000);
       } else {
         setSaveMsg({ ok: false, text: data.message || 'Gagal upload foto' });
@@ -263,8 +290,40 @@ export default function ProfilePage() {
         </div>
       </div>
 
+      {profile.pendingApproval && (
+        <div
+          data-testid="pending-approval-banner"
+          role="status"
+          className="p-4 rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200"
+        >
+          <div className="flex items-start gap-3">
+            <Clock size={18} className="mt-0.5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-sm">Menunggu persetujuan</p>
+              <p className="text-xs mt-1 text-amber-800 dark:text-amber-300">
+                Perubahan profil Anda belum diterapkan sampai disetujui.
+              </p>
+              <ul className="mt-3 space-y-1 text-xs">
+                {profile.pendingApproval.changes.map((change, index) => (
+                  <li
+                    key={`${change.label}-${index}`}
+                    className="flex flex-wrap gap-x-2 gap-y-0.5"
+                  >
+                    <span className="font-medium">{change.label}:</span>
+                    <span>{change.before ?? '—'}</span>
+                    <span>→</span>
+                    <span className="font-medium">{change.after ?? '—'}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
       {saveMsg && (
         <div
+          data-testid="profile-save-message"
           className={`flex items-center gap-2 p-3 rounded-xl text-sm border ${
             saveMsg.ok
               ? 'bg-green-50 dark:bg-green-950 border-green-200 dark:border-green-800 text-green-700 dark:text-green-400'
@@ -322,6 +381,7 @@ export default function ProfilePage() {
               Tempat Lahir
             </label>
             <input
+              aria-label="Tempat Lahir"
               className={fieldCls}
               value={form.tempatLahir}
               onChange={(e) => setForm({ ...form, tempatLahir: e.target.value })}
