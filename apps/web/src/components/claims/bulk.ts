@@ -8,6 +8,7 @@ export interface BulkClaimRow {
   tahunDadar: string;
   noHp: string;
   catatan: string;
+  tingkat: string;
 }
 
 export function validateBulkRows(rows: BulkClaimRow[]): string | null {
@@ -17,6 +18,9 @@ export function validateBulkRows(rows: BulkClaimRow[]): string | null {
     }
     if (!row.jenisKelamin) {
       return `Baris ${index + 1}: jenis kelamin wajib diisi`;
+    }
+    if (!row.tingkat.trim()) {
+      return `Baris ${index + 1}: tingkatan wajib diisi`;
     }
   }
   return null;

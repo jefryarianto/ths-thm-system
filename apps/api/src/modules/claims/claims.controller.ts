@@ -44,6 +44,7 @@ export class ClaimsController {
       [
         { name: 'buktiFiles', maxCount: 3 },
         { name: 'dokumenPendukungFiles', maxCount: 3 },
+        { name: 'sertifikatTingkatanFile', maxCount: 1 },
       ],
       buildClaimUploadOptions(),
     ),
@@ -85,9 +86,14 @@ export class ClaimsController {
           description: 'Pelantikan anggota',
           maxLength: 160,
         },
+        tingkat: {
+          type: 'string',
+          description: 'Tingkatan anggota',
+          maxLength: 50,
+        },
         buktiTipe: {
           type: 'string',
-          enum: ['sertifikat', 'kartu_anggota'],
+          enum: ['sertifikat', 'kartu_anggota', 'sertifikat_tingkatan'],
           description: 'Tipe bukti keanggotaan',
         },
         buktiFiles: {
@@ -100,6 +106,11 @@ export class ClaimsController {
           items: { type: 'string', format: 'binary' },
           description: 'Dokumen pendukung lain (max 3 files, image/PDF, 5MB each)',
         },
+        sertifikatTingkatanFile: {
+          type: 'array',
+          items: { type: 'string', format: 'binary' },
+          description: 'Sertifikat tingkatan (max 1 file, image/PDF, 5MB)',
+        },
       },
     },
   })
@@ -107,10 +118,15 @@ export class ClaimsController {
     @Body() dto: CreateClaimDto,
     @UploadedFiles() files: { 
       buktiFiles?: Express.Multer.File[]; 
-      dokumenPendukungFiles?: Express.Multer.File[] 
+      dokumenPendukungFiles?: Express.Multer.File[];
+      sertifikatTingkatanFile?: Express.Multer.File[];
     }
   ) {
-    return this.service.create(dto, files, dto.buktiTipe as 'sertifikat' | 'kartu_anggota' || 'kartu_anggota');
+    return this.service.create(
+      dto,
+      files,
+      dto.buktiTipe as 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan' || 'kartu_anggota',
+    );
   }
 
   @Post('bulk')
@@ -172,7 +188,7 @@ export class ClaimsController {
   addBukti(
     @Param('id') id: string,
     @UploadedFiles() files: { files?: Express.Multer.File[] },
-    @Body('tipe') tipe: 'sertifikat' | 'kartu_anggota',
+    @Body('tipe') tipe: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan',
     @Req() req: ScopedRequest,
   ) {
     return this.service.addBuktiFiles(id, files.files || [], tipe, req.scope);

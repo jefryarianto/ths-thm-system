@@ -123,14 +123,50 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
     return this.baseFindOne(id, scope, CLAIM_INCLUDE);
   }
 
-  private validateClaimEvidence(
+  private async validateTingkatan(tingkat: string) {
+    const row = await this.prisma.tingkatan.findUnique({ where: { nama: tingkat } });
+    if (!row) {
+      throw new BadRequestException('Tingkatan tidak ditemukan');
+    }
+    return row;
+  }
+
+  private async requiresSertifikatTingkatan(tingkat: string): Promise<boolean> {
+    const [selected, threshold] = await Promise.all([
+      this.prisma.tingkatan.findUnique({ where: { nama: tingkat } }),
+      this.prisma.tingkatan.findUnique({ where: { nama: 'Tamtama' } }),
+    ]);
+
+    if (!threshold) {
+      const fallback = ['Anggota', 'Pratama', 'Tamtama', 'Muda', 'Madya', 'Utama'];
+      return fallback.indexOf(tingkat) >= fallback.indexOf('Tamtama');
+    }
+
+    if (!selected) return false;
+    return selected.urutan >= threshold.urutan;
+  }
+
+  private async validateClaimEvidence(
     dto: CreateClaimDto,
     files?: {
       buktiFiles?: Express.Multer.File[];
       dokumenPendukungFiles?: Express.Multer.File[];
+      sertifikatTingkatanFile?: Express.Multer.File[];
     },
-  ) {
+  ): Promise<void> {
     if (dto.tipe !== TipeKlaim.keanggotaan) return;
+
+    const tingkat = dto.tingkat?.trim() || '';
+    if (!tingkat) {
+      throw new BadRequestException('Pilih tingkatan');
+    }
+    await this.validateTingkatan(tingkat);
+    if (
+      await this.requiresSertifikatTingkatan(tingkat) &&
+      !files?.sertifikatTingkatanFile?.length
+    ) {
+      throw new BadRequestException('Sertifikat tingkatan wajib diunggah untuk Tamtama ke atas');
+    }
 
     const hasBukti = Boolean(files?.buktiFiles?.length);
     const mode = dto.modeBukti ?? (hasBukti ? 'unggah' : undefined);
@@ -153,14 +189,15 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
     dto: CreateClaimDto,
     files?: { 
       buktiFiles?: Express.Multer.File[]; 
-      dokumenPendukungFiles?: Express.Multer.File[] 
+      dokumenPendukungFiles?: Express.Multer.File[];
+      sertifikatTingkatanFile?: Express.Multer.File[];
     },
-    buktiTipe: 'sertifikat' | 'kartu_anggota' = 'kartu_anggota',
+    buktiTipe: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan' = 'kartu_anggota',
   ) {
-    this.validateClaimEvidence(dto, files);
+    await this.validateClaimEvidence(dto, files);
 
     // Filter out undefined values from dto
-    const uploadFields = new Set(['buktiFiles', 'dokumenPendukungFiles', 'buktiTipe']);
+    const uploadFields = new Set(['buktiFiles', 'dokumenPendukungFiles', 'sertifikatTingkatanFile', 'buktiTipe']);
     const dtoData = Object.fromEntries(
       Object.entries(dto).filter(([key, value]) => value !== undefined && !uploadFields.has(key))
     ) as Record<string, unknown>;
@@ -169,6 +206,7 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
     const claimData = {
       ...dtoData,
       tipe: dto.tipe as TipeKlaim,
+      ...(dto.tingkat !== undefined ? { tingkat: dto.tingkat.trim() } : {}),
       tanggalLahir: normalizePrismaDate(dto.tanggalLahir) ?? null,
       status: 'pending' as const,
       trackingToken: randomUUID(),
@@ -182,6 +220,10 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
     // Save bukti keanggotaan files
     if (files?.buktiFiles?.length) {
       await this.saveBuktiFiles(claim.id, files.buktiFiles, buktiTipe);
+    }
+
+    if (files?.sertifikatTingkatanFile?.length) {
+      await this.saveBuktiFiles(claim.id, files.sertifikatTingkatanFile, 'sertifikat_tingkatan');
     }
 
     // Save dokumen pendukung files
@@ -218,6 +260,13 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
       }
       if (!rantingId || !claim.namaLengkap || !claim.jenisKelamin || !claim.email || !claim.tempatDadar || !claim.tahunDadar) {
         throw new BadRequestException('Data klaim bulk tidak lengkap: ranting, nama, jenis kelamin, email, tempat dadar, dan tahun dadar wajib diisi');
+      }
+      if (claim.tipe === 'keanggotaan') {
+        const tingkat = claim.tingkat?.trim();
+        if (!tingkat) {
+          throw new BadRequestException('Pilih tingkatan');
+        }
+        await this.validateTingkatan(tingkat);
       }
     }
 
@@ -274,7 +323,7 @@ export class ClaimsService extends BaseCrudService<CreateClaimDto, UpdateClaimDt
 async addBuktiFiles(
     id: string,
     files: Express.Multer.File[],
-    tipe: 'sertifikat' | 'kartu_anggota',
+    tipe: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan',
     scope?: UserScope,
   ) {
     await this.verifyScope(id, scope);
@@ -406,6 +455,7 @@ async addBuktiFiles(
       include: {
         anggota: { select: { id: true, nomorAnggota: true, namaLengkap: true, email: true, rantingId: true } },
         ranting: { include: { wilayah: { include: { distrik: true } } } },
+        buktiKeanggotaan: { select: { tipe: true } },
       },
     });
     if (!claim) throw new NotFoundException('Klaim tidak ditemukan');
@@ -456,6 +506,15 @@ async addBuktiFiles(
       return { success: true, status: 'pending', nextStage };
     }
 
+    if (claim.tingkat && await this.requiresSertifikatTingkatan(claim.tingkat)) {
+      const hasCertificate = claim.buktiKeanggotaan?.some(
+        (file) => file.tipe === 'sertifikat_tingkatan',
+      );
+      if (!hasCertificate) {
+        throw new BadRequestException('Sertifikat tingkatan wajib diunggah sebelum klaim disetujui');
+      }
+    }
+
     if (claim.email && await this.prisma.anggota.findFirst({ where: { email: claim.email, deletedAt: null }, select: { id: true } })) {
       throw new BadRequestException('Email sudah terdaftar sebagai anggota');
     }
@@ -474,6 +533,7 @@ async addBuktiFiles(
           noHp: claim.noHp, noHpNormalized: normalizePhone(claim.noHp), email: claim.email,
           pekerjaan: claim.pekerjaan,
           pelantikan: claim.pelantikan,
+          tingkat: claim.tingkat,
           rantingId: claim.rantingId!, nomorAnggota,
           statusKeanggotaan: 'aktif', statusData: 'complete', statusValidasi: 'approved',
         },
@@ -558,7 +618,7 @@ async addBuktiFiles(
 
   // ── File Handling ──────────────────────────────────────
 
-  private async saveBuktiFiles(klaimId: string, files: Express.Multer.File[], tipe: 'sertifikat' | 'kartu_anggota' = 'kartu_anggota') {
+  private async saveBuktiFiles(klaimId: string, files: Express.Multer.File[], tipe: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan' = 'kartu_anggota') {
     const results = await Promise.allSettled(
       files.map(file => this.prisma.buktiKeanggotaan.create({
         data: {

@@ -7,6 +7,7 @@ export interface PublicClaimFormValues {
   tahunDadar: string;
   pekerjaan: string;
   pelantikan: string;
+  tingkat: string;
   alamat: string;
   noHp: string;
   email: string;
@@ -26,6 +27,7 @@ export function buildPublicClaimFormData(
   form: PublicClaimFormValues,
   rantingId: string,
   buktiFiles: PublicClaimFile[],
+  sertifikatTingkatanFile?: PublicClaimFile,
 ): FormData {
   const data = new FormData();
 
@@ -47,6 +49,7 @@ export function buildPublicClaimFormData(
 
   if (form.modeBukti === 'unggah') {
     buktiFiles.forEach(({ file }) => data.append('buktiFiles', file));
+    if (sertifikatTingkatanFile) data.append('sertifikatTingkatanFile', sertifikatTingkatanFile.file);
   }
 
   return data;

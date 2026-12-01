@@ -73,7 +73,8 @@ class ClaimBloc extends Bloc<ClaimEvent, ClaimState> {
   ) async {
     emit(const ClaimSubmitting());
     try {
-      if (event.modeBukti == 'unggah') {
+      final useFormData = event.modeBukti == 'unggah' || event.sertifikatTingkatanPath != null;
+      if (useFormData) {
         final formData = await buildClaimFormData(event);
         await _api.dio.post(
           AppConstants.claims,

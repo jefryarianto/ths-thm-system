@@ -6,16 +6,25 @@ export interface ClaimFormOrg {
   rantingId: string;
 }
 
+interface ValidationOptions {
+  sertifikatTingkatanFileCount?: number;
+  sertifikatTingkatanRequired?: boolean;
+}
+
 export function validateClaimForm(
   form: PublicClaimFormValues,
   org: ClaimFormOrg,
   buktiFileCount: number,
+  options?: ValidationOptions,
 ): Record<string, string> {
   const errs: Record<string, string> = {};
   if (form.namaLengkap.trim().length < 3) errs.namaLengkap = 'Nama lengkap minimal 3 karakter';
   if (!org.distrikId) errs.distrikId = 'Pilih distrik';
   if (!org.wilayahId) errs.wilayahId = 'Pilih wilayah';
   if (!org.rantingId) errs.rantingId = 'Pilih ranting';
+  if (!form.tingkat?.trim()) errs.tingkat = 'Pilih tingkatan';
+  if (options?.sertifikatTingkatanRequired && (options?.sertifikatTingkatanFileCount ?? 0) === 0)
+    errs.sertifikatTingkatanFile = 'Sertifikat tingkatan wajib diunggah untuk Tamtama ke atas';
   if (!form.tempatLahir.trim()) errs.tempatLahir = 'Tempat lahir wajib diisi';
   if (!form.tanggalLahir) errs.tanggalLahir = 'Tanggal lahir wajib diisi';
   if (!form.tempatDadar.trim()) errs.tempatDadar = 'Tempat pendadaran wajib diisi';

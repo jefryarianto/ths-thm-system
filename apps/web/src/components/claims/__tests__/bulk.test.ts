@@ -9,6 +9,7 @@ const completeRow = {
   tahunDadar: '2012',
   noHp: '081234567890',
   catatan: '',
+  tingkat: 'Pratama',
 };
 
 describe('bulk claim payload', () => {
@@ -18,7 +19,13 @@ describe('bulk claim payload', () => {
     );
   });
 
-  it('includes jenisKelamin and rantingId in the submitted payload', () => {
+  it('requires tingkat per row', () => {
+    expect(validateBulkRows([{ ...completeRow, tingkat: '' }])).toBe(
+      'Baris 1: tingkatan wajib diisi',
+    );
+  });
+
+  it('includes jenisKelamin, tingkat, and rantingId in the submitted payload', () => {
     const payload = buildBulkPayload([completeRow], 'r1', 'Batch test');
 
     expect(payload.batchName).toBe('Batch test');
@@ -27,6 +34,7 @@ describe('bulk claim payload', () => {
         tipe: 'keanggotaan',
         rantingId: 'r1',
         jenisKelamin: 'L',
+        tingkat: 'Pratama',
       }),
     );
   });

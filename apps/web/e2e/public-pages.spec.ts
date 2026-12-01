@@ -136,6 +136,12 @@ async function mockPublicApis(page: import('@playwright/test').Page) {
   await page.route('**/api/public/beranda', emptyOk(null));
   await page.route('**/api/gamification/public/leaderboard*', emptyOk([]));
   await page.route('**/api/public/struktur/**', emptyOk([]));
+  await page.route('**/api/public/tingkatan*', emptyOk([
+    { id: 'tingkat-1', nama: 'Anggota', urutan: 0 },
+    { id: 'tingkat-2', nama: 'Pratama', urutan: 1 },
+    { id: 'tingkat-3', nama: 'Tamtama', urutan: 2 },
+    { id: 'tingkat-4', nama: 'Muda', urutan: 3 },
+  ]));
 }
 
 test.describe('Public Pages — middleware allowlist regression guard', () => {
@@ -182,6 +188,45 @@ test.describe('Public Pages — middleware allowlist regression guard', () => {
     await pelantikan.fill('12 JULI 2020');
     await expect(pekerjaan).toHaveValue('Guru');
     await expect(pelantikan).toHaveValue('12 JULI 2020');
+  });
+
+  test('memilih Tamtama menampilkan input Sertifikat Tingkatan', async ({ page }) => {
+    await page.goto(`${BASE}/klaim`);
+    const tingkatan = page.getByLabel('Tingkatan *');
+    await expect(tingkatan).toBeVisible();
+    await tingkatan.selectOption('Tamtama');
+    const sertifikatInput = page.getByLabel('Sertifikat Tingkatan');
+    await expect(sertifikatInput).toBeVisible();
+  });
+
+  test('memilih Pratama menyembunyikan input Sertifikat Tingkatan', async ({ page }) => {
+    await page.goto(`${BASE}/klaim`);
+    const tingkatan = page.getByLabel('Tingkatan *');
+    await tingkatan.selectOption('Pratama');
+    const sertifikatInput = page.getByLabel('Sertifikat Tingkatan');
+    await expect(sertifikatInput).not.toBeVisible();
+  });
+
+  test('isi form valid tanpa tingkat menampilkan Pilih tingkatan', async ({ page }) => {
+    await page.goto(`${BASE}/klaim`);
+    // Fill required fields except tingkat
+    await page.getByLabel('Nama Lengkap *').fill('Andi Pratama');
+    await page.getByLabel('Jenis Kelamin *').selectOption('L');
+    await page.getByLabel('Tempat Lahir *').fill('Jakarta');
+    await page.getByLabel('Tanggal Lahir *').fill('1990-01-01');
+    await page.getByLabel('Tempat Pendadaran (Dadar) *').fill('Jakarta');
+    await page.getByLabel('Tahun Pendadaran (Dadar) *').fill('2012');
+    await page.getByLabel('Alamat *').fill('Jalan Contoh 1');
+    await page.getByLabel('No. HP').fill('081234567890');
+    await page.getByLabel('Email *').fill('andi@example.com');
+    await page.getByLabel('Distrik *').selectOption({ index: 1 });
+    await page.getByLabel('Wilayah *').selectOption({ index: 1 });
+    await page.getByLabel('Ranting Asal *').selectOption({ index: 1 });
+    await page.getByLabel('Unggah bukti').check();
+    // Upload a dummy file to satisfy buktiFiles
+    await page.setInputFiles('input[type="file"]', 'tests/fixtures/dummy.pdf');
+    await page.getByRole('button', { name: /Ajukan Klaim/ }).click();
+    await expect(page.getByText('Pilih tingkatan')).toBeVisible();
   });
 
   test('root / menjawab HTTP 200 dan menampilkan landing ke pengunjung anonim', async ({

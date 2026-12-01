@@ -24,6 +24,7 @@ import {
 import { formatDate } from '@/components/members/constants';
 import { useToast } from '@/components/ui/toast';
 import { CeritaHistoriPanel } from '@/components/claims/CeritaHistoriPanel';
+import { FileUploadZone, type FileWithPreview } from '@/components/claims/FileUploadZone';
 
 interface ClaimDetail {
   id: string;
@@ -34,6 +35,7 @@ interface ClaimDetail {
   namaLengkap?: string | null;
   jenisKelamin?: string | null;
   modeBukti?: string | null;
+  tingkat?: string | null;
   ceritaHistori?: string | null;
   tempatLahir?: string | null;
   tanggalLahir?: string | null;
@@ -129,6 +131,9 @@ export default function ClaimDetailPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [currentRole, setCurrentRole] = useState<string | null>(null);
+  const [tingkatanOptions, setTingkatanOptions] = useState<Array<{ id: string; nama: string; urutan: number }>>([]);
+  const [sertifikatFiles, setSertifikatFiles] = useState<FileWithPreview[]>([]);
+  const [uploadingSertifikat, setUploadingSertifikat] = useState(false);
 
   useEffect(() => {
     try {
@@ -162,6 +167,40 @@ export default function ClaimDetailPage() {
   useEffect(() => {
     fetchClaim();
   }, [fetchClaim]);
+
+  useEffect(() => {
+    apiClient
+      .get('/public/tingkatan')
+      .then(({ data }) => setTingkatanOptions(Array.isArray(data?.data) ? data.data : []))
+      .catch(() => setTingkatanOptions([]));
+  }, []);
+
+  const selectedTingkatanUrutan = tingkatanOptions.find((item) => item.nama === claim?.tingkat)?.urutan;
+  const tamtamaUrutan = tingkatanOptions.find((item) => item.nama === 'Tamtama')?.urutan ?? 2;
+  const sertifikatRequired = selectedTingkatanUrutan !== undefined && selectedTingkatanUrutan >= tamtamaUrutan;
+  const hasSertifikatTingkatan = claim?.buktiKeanggotaan?.some(
+    (doc) => doc.tipe === 'sertifikat_tingkatan',
+  ) ?? false;
+
+  const handleUploadSertifikat = async () => {
+    const file = sertifikatFiles.find((item) => item.status !== 'error')?.file;
+    if (!file) return;
+    setUploadingSertifikat(true);
+    try {
+      const formData = new FormData();
+      formData.append('files', file);
+      formData.append('tipe', 'sertifikat_tingkatan');
+      await apiClient.post(`/claims/${id}/bukti`, formData);
+      setSertifikatFiles([]);
+      await fetchClaim();
+      toast('success', 'Sertifikat tingkatan berhasil diunggah');
+    } catch (err: unknown) {
+      const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast('error', message || 'Gagal mengunggah sertifikat tingkatan');
+    } finally {
+      setUploadingSertifikat(false);
+    }
+  };
 
   const expectedStageRole: Record<string, string> = {
     ranting: 'admin_ranting',
@@ -434,6 +473,16 @@ export default function ClaimDetailPage() {
                       </div>
                     </div>
 
+                    {claim.tingkat && (
+                      <div className="flex items-start gap-3 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-xl">
+                        <User size={16} className="text-gray-400 dark:text-gray-500 mt-0.5" />
+                        <div>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">Tingkatan</p>
+                          <p className="text-sm font-medium text-gray-900 dark:text-white">{claim.tingkat}</p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex items-start gap-3 p-3 bg-gray-50 dark:bg-gray-800/50 rounded-xl">
                       <Calendar size={16} className="text-gray-400 dark:text-gray-500 mt-0.5" />
                       <div>
@@ -582,7 +631,7 @@ export default function ClaimDetailPage() {
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-semibold uppercase text-orange-600 dark:text-orange-400">
-                          {doc.tipe}
+                          {doc.tipe === 'sertifikat_tingkatan' ? 'Sertifikat Tingkatan' : doc.tipe}
                         </p>
                         <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
                           {doc.fileName}
@@ -634,6 +683,39 @@ export default function ClaimDetailPage() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Upload Sertifikat Tingkatan (jika diperlukan) */}
+        {claim.tipe === 'keanggotaan' && sertifikatRequired && !hasSertifikatTingkatan && (
+          <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 space-y-4">
+            <h3 className="text-base font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+              <FileText size={18} className="text-blue-500" />
+              Unggah Sertifikat Tingkatan
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Klaim keanggotaan untuk tingkatan <strong>{claim.tingkat}</strong> wajib menyertakan bukti sertifikat tingkatan sebelum dapat disetujui.
+            </p>
+            <FileUploadZone
+              label="Sertifikat Tingkatan"
+              accept=".jpg,.jpeg,.png,.pdf"
+              maxFiles={1}
+              maxSizeMB={5}
+              files={sertifikatFiles}
+              onFilesChange={setSertifikatFiles}
+              onRemoveFile={() => setSertifikatFiles([])}
+              uploading={uploadingSertifikat}
+            />
+            {sertifikatFiles.length > 0 && (
+              <button
+                type="button"
+                onClick={handleUploadSertifikat}
+                disabled={uploadingSertifikat}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium rounded-lg transition flex items-center justify-center gap-2 text-sm"
+              >
+                {uploadingSertifikat ? 'Mengunggah...' : 'Unggah Sertifikat'}
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -481,6 +481,13 @@ export class PublicService {
     return claim;
   }
 
+  async getTingkatan() {
+    return this.prisma.tingkatan.findMany({
+      select: { id: true, nama: true, urutan: true, stripCount: true, stripWarna: true },
+      orderBy: [{ urutan: 'asc' }, { nama: 'asc' }],
+    });
+  }
+
   async getMobileAppInfo() {
     const setting = await this.prisma.setting.findUnique({ where: { key: 'mobile_update' } });
     const val = (setting?.value as Record<string, unknown>) ?? {};

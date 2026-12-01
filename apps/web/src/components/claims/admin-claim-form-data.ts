@@ -8,6 +8,7 @@ export function buildAdminClaimFormData(
   form: PublicClaimFormValues,
   rantingId: string,
   files: PublicClaimFile[],
+  sertifikatTingkatanFile?: PublicClaimFile,
 ): FormData {
-  return buildPublicClaimFormData(form, rantingId, files);
+  return buildPublicClaimFormData(form, rantingId, files, sertifikatTingkatanFile);
 }

@@ -17,6 +17,7 @@ const validForm: PublicClaimFormValues = {
   catatan: '',
   modeBukti: 'unggah',
   ceritaHistori: '',
+  tingkat: 'Pratama',
 };
 
 const validOrg = {
@@ -26,6 +27,21 @@ const validOrg = {
 };
 
 describe('validateClaimForm', () => {
+  it('requires tingkat', () => {
+    expect(validateClaimForm({ ...validForm, tingkat: '' }, validOrg, 1).tingkat)
+      .toBe('Pilih tingkatan');
+  });
+
+  it('requires certificate when selected tingkatan is Tamtama or above', () => {
+    expect(validateClaimForm({ ...validForm, tingkat: 'Tamtama' }, validOrg, 1, { sertifikatTingkatanFileCount: 0, sertifikatTingkatanRequired: true }).sertifikatTingkatanFile)
+      .toBe('Sertifikat tingkatan wajib diunggah untuk Tamtama ke atas');
+  });
+
+  it('does not require certificate for Pratama', () => {
+    expect(validateClaimForm({ ...validForm, tingkat: 'Pratama' }, validOrg, 1, { sertifikatTingkatanFileCount: 0, sertifikatTingkatanRequired: false }))
+      .toEqual({});
+  });
+
   it('accepts a valid form', () => {
     expect(validateClaimForm(validForm, validOrg, 1)).toEqual({});
   });

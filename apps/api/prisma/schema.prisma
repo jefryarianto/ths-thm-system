@@ -454,6 +454,7 @@ model Klaim {
   ceritaHistori     String?     @map("cerita_histori")
   pekerjaan         String?
   pelantikan        String?
+  tingkat           String?
   ktaApplicationId  String?     @map("kta_application_id")
   rantingApprovedBy String?     @map("ranting_approved_by")
   wilayahApprovedBy String?     @map("wilayah_approved_by")

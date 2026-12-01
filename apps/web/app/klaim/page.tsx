@@ -65,6 +65,7 @@ export default function KlaimPage() {
     tahunDadar: '',
     pekerjaan: '',
     pelantikan: '',
+    tingkat: '',
     alamat: '',
     noHp: '',
     email: '',
@@ -74,6 +75,11 @@ export default function KlaimPage() {
   });
   const [trackingToken, setTrackingToken] = useState('');
   const [buktiFiles, setBuktiFiles] = useState<FileWithPreview[]>([]);
+  const [sertifikatTingkatanFiles, setSertifikatTingkatanFiles] = useState<FileWithPreview[]>([]);
+
+  // Tingkatan
+  const [tingkatanList, setTingkatanList] = useState<Array<{ id: string; nama: string; urutan: number }>>([]);
+  const [tingkatanLoading, setTingkatanLoading] = useState(true);
 
   // Loading states for each dropdown
   const [distrikLoading, setDistrikLoading] = useState<boolean>(true);
@@ -88,6 +94,25 @@ export default function KlaimPage() {
   const updateField = (field: string, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
   };
+
+  // Fetch tingkatan
+  useEffect(() => {
+    let active = true;
+    fetch(`${PUBLIC_API_URL}/api/public/tingkatan`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (active) {
+          setTingkatanList(Array.isArray(data?.data) ? data.data : []);
+          setTingkatanLoading(false);
+        }
+      })
+      .catch(() => {
+        if (active) setTingkatanLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Fetch all distriks on mount
   useEffect(() => {
@@ -245,8 +270,21 @@ export default function KlaimPage() {
     setBuktiFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const handleSertifikatChange = (files: FileWithPreview[]) => setSertifikatTingkatanFiles(files);
+  const handleSertifikatRemove = (index: number) => {
+    URL.revokeObjectURL(sertifikatTingkatanFiles[index].preview);
+    setSertifikatTingkatanFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const selectedTingkatan = tingkatanList.find((t) => t.nama === form.tingkat);
+  const tamtama = tingkatanList.find((t) => t.nama === 'Tamtama');
+  const requiresSertifikat = !!selectedTingkatan && !!tamtama && selectedTingkatan.urutan >= tamtama.urutan;
+
   const validate = (): boolean => {
-    const errs = validateClaimForm(form, { distrikId: selectedDistrikId, wilayahId: selectedWilayahId, rantingId }, buktiFiles.length);
+    const errs = validateClaimForm(form, { distrikId: selectedDistrikId, wilayahId: selectedWilayahId, rantingId }, buktiFiles.length, {
+      sertifikatTingkatanFileCount: sertifikatTingkatanFiles.length,
+      sertifikatTingkatanRequired: requiresSertifikat,
+    });
     setFieldErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -261,7 +299,8 @@ export default function KlaimPage() {
     setErrorMsg('');
 
     try {
-      const formData = buildPublicClaimFormData(form, rantingId, buktiFiles);
+      const sertifikatFile = sertifikatTingkatanFiles[0];
+      const formData = buildPublicClaimFormData(form, rantingId, buktiFiles, sertifikatFile);
 
       const res = await fetch(`${PUBLIC_API_URL}/api/claims`, {
         method: 'POST',
@@ -561,6 +600,38 @@ export default function KlaimPage() {
                 />
               </div>
 
+              {/* Tingkatan */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Tingkatan <span className="text-red-500">*</span>
+                </label>
+                <select
+                  required
+                  value={form.tingkat}
+                  onChange={(e) => {
+                    updateField('tingkat', e.target.value);
+                    if (fieldErrors.tingkat) setFieldErrors((x) => ({ ...x, tingkat: '' }));
+                    if (e.target.value && !requiresSertifikat) {
+                      setSertifikatTingkatanFiles([]);
+                    }
+                  }}
+                  disabled={tingkatanLoading}
+                  className={`${INPUT_CLASS} ${
+                    fieldErrors.tingkat ? 'border-red-400 dark:border-red-600' : ''
+                  }`}
+                >
+                  <option value="">{tingkatanLoading ? 'Memuat...' : 'Pilih Tingkatan'}</option>
+                  {tingkatanList.map((t) => (
+                    <option key={t.id} value={t.nama}>
+                      {t.nama}
+                    </option>
+                  ))}
+                </select>
+                {fieldErrors.tingkat && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.tingkat}</p>
+                )}
+              </div>
+
               {/* No HP */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -830,6 +901,25 @@ export default function KlaimPage() {
                   </p>
                 )}
               </div>
+              {requiresSertifikat && (
+                <div>
+                  <FileUploadZone
+                    label="Sertifikat Tingkatan"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    maxFiles={1}
+                    maxSizeMB={5}
+                    onFilesChange={handleSertifikatChange}
+                    files={sertifikatTingkatanFiles}
+                    onRemoveFile={handleSertifikatRemove}
+                    uploading={submitting}
+                  />
+                  {fieldErrors.sertifikatTingkatanFile && (
+                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                      {fieldErrors.sertifikatTingkatanFile}
+                    </p>
+                  )}
+                </div>
+              )}
             ) : (
               <div>
                 <label

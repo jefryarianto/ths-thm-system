@@ -25,6 +25,8 @@ class ClaimCreateRequested extends ClaimEvent {
   final String? tanggalLahir;
   final String? pekerjaan;
   final String? pelantikan;
+  final String? tingkat;
+  final String? sertifikatTingkatanPath;
   final String? tempatDadar;
   final String? tahunDadar;
   final String? alamat;
@@ -44,6 +46,8 @@ class ClaimCreateRequested extends ClaimEvent {
     this.tanggalLahir,
     this.pekerjaan,
     this.pelantikan,
+    this.tingkat,
+    this.sertifikatTingkatanPath,
     this.tempatDadar,
     this.tahunDadar,
     this.alamat,
@@ -61,6 +65,8 @@ class ClaimCreateRequested extends ClaimEvent {
         namaLengkap,
         pekerjaan,
         pelantikan,
+        tingkat,
+        sertifikatTingkatanPath,
         modeBukti,
         ceritaHistori,
         buktiFilePaths,

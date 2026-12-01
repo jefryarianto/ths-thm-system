@@ -10,6 +10,7 @@ import '../../core/utils/snack_bar_helper.dart';
 import '../../logic/claim/claim_bloc.dart';
 import '../widgets/app_loading_spinner.dart';
 import '../widgets/org_structure_fields.dart';
+import '../widgets/tingkatan_fields.dart';
 
 /// Form publik klaim akun anggota lama.
 class ClaimAccountFormScreen extends StatefulWidget {
@@ -37,6 +38,9 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
   String _modeBukti = 'unggah';
   final _ceritaCtrl = TextEditingController();
   List<String> _buktiPaths = const [];
+  TingkatanOption? _tingkat;
+  bool _requiresSertifikat = false;
+  String? _sertifikatPath;
 
   static final RegExp _emailRegex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
   static final RegExp _noHpRegex = RegExp(r'^(\+?62|0)\d{8,13}$');
@@ -98,6 +102,38 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
     setState(() => _buktiPaths = merged);
   }
 
+  Future<void> _pickSertifikat() async {
+    final pickedFiles = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+    );
+    if (!mounted) return;
+    final picked = pickedFiles.map((f) => f.path).whereType<String>().toList();
+    if (picked.isEmpty) return;
+    final path = picked.first;
+    if (File(path).lengthSync() > 5 * 1024 * 1024) {
+      showCenteredSnackBar(context, 'Berkas maksimal 5MB');
+      return;
+    }
+    setState(() => _sertifikatPath = path);
+  }
+
+  void _updateRequiresSertifikat(TingkatanOption? selected) {
+    if (selected == null) {
+      setState(() {
+        _requiresSertifikat = false;
+      });
+      return;
+    }
+    const tamtamaUrutan = 2;
+    setState(() {
+      _requiresSertifikat = selected.urutan >= tamtamaUrutan;
+      if (!_requiresSertifikat) {
+        _sertifikatPath = null;
+      }
+    });
+  }
+
   void _submit() {
     if (_tipe == 'keanggotaan') {
       final nama = _namaCtrl.text.trim();
@@ -135,6 +171,10 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
       } else if (_modeBukti == 'cerita' &&
           (cerita.length < 20 || cerita.length > 1000)) {
         error = 'Cerita histori harus antara 20 sampai 1000 karakter';
+      } else if (_tingkat == null) {
+        error = 'Pilih tingkatan';
+      } else if (_requiresSertifikat && _sertifikatPath == null) {
+        error = 'Sertifikat tingkatan wajib diunggah untuk Tamtama ke atas';
       }
       if (error != null) {
         showCenteredSnackBar(context, error);
@@ -164,6 +204,8 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
                   _pelantikanCtrl.text.trim().isNotEmpty
               ? _pelantikanCtrl.text.trim()
               : null,
+          tingkat: _tingkat?.nama,
+          sertifikatTingkatanPath: _sertifikatPath,
           tempatDadar: _tempatDadarCtrl.text.trim().isEmpty
               ? null
               : _tempatDadarCtrl.text.trim(),
@@ -327,6 +369,13 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
                 hintText: 'contoh: 12 JULI 2020',
                 prefixIcon: Icon(Icons.event_outlined))),
         const SizedBox(height: 14),
+        TingkatanFields(
+          onChanged: (v) {
+            setState(() => _tingkat = v);
+            _updateRequiresSertifikat(v);
+          },
+        ),
+        const SizedBox(height: 14),
         TextFormField(
             controller: _noHpCtrl,
             keyboardType: TextInputType.phone,
@@ -400,6 +449,22 @@ class _ClaimAccountFormScreenState extends State<ClaimAccountFormScreen> {
                   child: Text(path.split(Platform.pathSeparator).last),
                 ),
               ),
+              if (_requiresSertifikat) ...[
+                const SizedBox(height: 12),
+                const Text(
+                    'Sertifikat Tingkatan (wajib untuk Tamtama ke atas)'),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _pickSertifikat,
+                  icon: const Icon(Icons.military_tech_outlined),
+                  label: const Text('Pilih Sertifikat Tingkatan'),
+                ),
+                if (_sertifikatPath != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(_sertifikatPath!.split(Platform.pathSeparator).last),
+                  ),
+              ],
             ],
             if (_modeBukti == 'cerita')
               TextFormField(

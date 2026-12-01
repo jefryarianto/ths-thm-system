@@ -24,6 +24,7 @@ Map<String, dynamic> buildClaimFields(ClaimCreateRequested event) {
     if (pelantikan != null && pelantikan.isNotEmpty) {
       body['pelantikan'] = pelantikan;
     }
+    if (event.tingkat != null) body['tingkat'] = event.tingkat;
   }
   if (event.anggotaId != null) body['anggotaId'] = event.anggotaId;
   if (event.catatan != null) body['catatan'] = event.catatan;
@@ -38,6 +39,10 @@ Future<FormData> buildClaimFormData(ClaimCreateRequested event) async {
   if (paths.length > 3) {
     throw ArgumentError('Maksimal 3 berkas bukti');
   }
+  final sertifikatPaths = event.sertifikatTingkatanPath != null ? [event.sertifikatTingkatanPath!] : [];
+  if (sertifikatPaths.length > 1) {
+    throw ArgumentError('Maksimal 1 berkas sertifikat tingkatan');
+  }
 
   final data = <String, dynamic>{...buildClaimFields(event)};
   final files = <MultipartFile>[];
@@ -47,6 +52,10 @@ Future<FormData> buildClaimFormData(ClaimCreateRequested event) async {
   }
   if (files.isNotEmpty) {
     data['buktiFiles'] = files;
+  }
+  for (final path in sertifikatPaths) {
+    final fileName = path.split(RegExp(r'[\/]')).last;
+    data['sertifikatTingkatanFile'] = await MultipartFile.fromFile(path, filename: fileName);
   }
   return FormData.fromMap(data);
 }

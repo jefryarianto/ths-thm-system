@@ -4,10 +4,10 @@ import { Type } from 'class-transformer';
 import { StatusKlaim, TipeKlaim } from '@prisma/client';
 
 export class BuktiFileDto {
-  @ApiProperty({ enum: ['sertifikat', 'kartu_anggota'], description: 'Tipe bukti' })
+  @ApiProperty({ enum: ['sertifikat', 'kartu_anggota', 'sertifikat_tingkatan'], description: 'Tipe bukti' })
   @IsString()
-  @IsIn(['sertifikat', 'kartu_anggota'])
-  tipe: 'sertifikat' | 'kartu_anggota';
+  @IsIn(['sertifikat', 'kartu_anggota', 'sertifikat_tingkatan'])
+  tipe: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan';
 
   @ApiProperty({ description: 'Path file di storage' })
   @IsString()
@@ -144,6 +144,12 @@ export class CreateClaimDto {
   @MaxLength(160)
   pelantikan?: string;
 
+  @ApiPropertyOptional({ description: 'Tingkatan anggota', maxLength: 50 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  tingkat?: string;
+
   // File upload fields (handled via multipart/form-data)
   @ApiPropertyOptional({ 
     description: 'Bukti keanggotaan (max 3 files, image/PDF, 5MB each)',
@@ -161,10 +167,18 @@ export class CreateClaimDto {
   @IsOptional()
   dokumenPendukungFiles?: Express.Multer.File[];
 
-  @ApiPropertyOptional({ enum: ['sertifikat', 'kartu_anggota'], description: 'Tipe bukti keanggotaan' })
+  @ApiPropertyOptional({
+    description: 'Sertifikat tingkatan (max 1 file)',
+    type: 'array',
+    items: { type: 'string', format: 'binary' }
+  })
   @IsOptional()
-  @IsIn(['sertifikat', 'kartu_anggota'])
-  buktiTipe?: 'sertifikat' | 'kartu_anggota';
+  sertifikatTingkatanFile?: Express.Multer.File[];
+
+  @ApiPropertyOptional({ enum: ['sertifikat', 'kartu_anggota', 'sertifikat_tingkatan'], description: 'Tipe bukti keanggotaan' })
+  @IsOptional()
+  @IsIn(['sertifikat', 'kartu_anggota', 'sertifikat_tingkatan'])
+  buktiTipe?: 'sertifikat' | 'kartu_anggota' | 'sertifikat_tingkatan';
 }
 
 export class UpdateClaimDto {

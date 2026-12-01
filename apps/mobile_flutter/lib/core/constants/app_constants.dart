@@ -51,6 +51,7 @@ class AppConstants {
   static const String publicDistrik = '$baseUrl/public/struktur/distrik';
   static const String publicWilayah = '$baseUrl/public/struktur/wilayah';
   static const String publicRanting = '$baseUrl/public/struktur/ranting';
+  static const String publicTingkatan = '$baseUrl/public/tingkatan';
 
   // �� Feed publik beranda: berita + satuan beranda (public.controller) ��
   static const String publicBeranda = '$baseUrl/public/beranda';

@@ -21,6 +21,7 @@ const emptyRow = (): BulkClaimRow => ({
   tahunDadar: '',
   noHp: '',
   catatan: '',
+  tingkat: '',
 });
 
 export default function BulkClaimPage() {
@@ -30,12 +31,20 @@ export default function BulkClaimPage() {
   const [batchName, setBatchName] = useState('');
   const [rows, setRows] = useState<BulkClaimRow[]>([emptyRow()]);
   const [saving, setSaving] = useState(false);
+  const [tingkatanOptions, setTingkatanOptions] = useState<Array<{ id: string; nama: string; urutan: number }>>([]);
 
   useEffect(() => {
     apiClient
       .get('/auth/me')
       .then(({ data }) => setRantingId(data?.rantingId || data?.data?.rantingId || ''))
       .catch(() => setRantingId(''));
+  }, []);
+
+  useEffect(() => {
+    apiClient
+      .get('/public/tingkatan')
+      .then(({ data }) => setTingkatanOptions(Array.isArray(data?.data) ? data.data : []))
+      .catch(() => setTingkatanOptions([]));
   }, []);
 
   const updateRow = (index: number, field: keyof BulkClaimRow, value: string) => {
@@ -190,10 +199,28 @@ export default function BulkClaimPage() {
                          <option value="P">Perempuan</option>
                        </select>
                      </div>
-                     <div>
-                       <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-                         Tempat Dadar *
-                      </label>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+                          Tingkatan *
+                        </label>
+                        <select
+                          aria-label={`Tingkatan klaim ${index + 1}`}
+                          value={row.tingkat}
+                          onChange={(e) => updateRow(index, 'tingkat', e.target.value)}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">Pilih tingkatan</option>
+                          {tingkatanOptions.map((tingkat) => (
+                            <option key={tingkat.id} value={tingkat.nama}>
+                              {tingkat.nama}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+                          Tempat Dadar *
+                       </label>
                       <input
                         value={row.tempatDadar}
                         onChange={(e) => updateRow(index, 'tempatDadar', e.target.value)}

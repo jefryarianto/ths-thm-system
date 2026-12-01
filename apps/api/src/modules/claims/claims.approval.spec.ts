@@ -24,6 +24,8 @@ const makeClaim = (overrides: Record<string, unknown> = {}) => ({
   trackingToken: 'tracking-token-1',
   anggotaId: null,
   anggota: null,
+  tingkat: null,
+  buktiKeanggotaan: [],
   ranting: {
     id: 'ranting-1',
     nama: 'Ranting A',
@@ -53,11 +55,18 @@ describe('ClaimsService approval workflow', () => {
       klaimApprovalHistory: { create: jest.fn() },
       ranting: { findUnique: jest.fn() },
       setting: { findUnique: jest.fn() },
+      tingkatan: { findUnique: jest.fn() },
     };
     prisma.$transaction = jest.fn(async (callback: (tx: typeof prisma) => unknown) => callback(prisma));
     prisma.ranting.findUnique.mockResolvedValue(null);
     prisma.setting.findUnique.mockResolvedValue({ value: { apkUrl: 'https://cdn.example.com/ths-thm.apk' } });
     prisma.user.findFirst.mockResolvedValue({ id: 'user-w', role: 'admin_wilayah', wilayahId: 'wilayah-1' });
+    prisma.tingkatan.findUnique.mockImplementation(async ({ where }: { where: { nama: string } }) => {
+      if (where.nama === 'Pratama') return { id: 'tingkat-1', nama: 'Pratama', urutan: 1 };
+      if (where.nama === 'Tamtama') return { id: 'tingkat-2', nama: 'Tamtama', urutan: 2 };
+      if (where.nama === 'Muda') return { id: 'tingkat-3', nama: 'Muda', urutan: 3 };
+      return null;
+    });
     scopeHelper = { hasAccessToResourceAsync: jest.fn().mockResolvedValue(true) };
     nraService = { generateMemberNumber: jest.fn().mockResolvedValue('NRA-001') };
     mail = {
@@ -76,6 +85,18 @@ describe('ClaimsService approval workflow', () => {
       undefined,
     );
   });
+
+  const setupFinalization = (overrides: Record<string, unknown> = {}) => {
+    prisma.klaim.findUnique.mockResolvedValue(makeClaim({
+      status: 'pending',
+      currentStage: 'distrik',
+      ...overrides,
+    }));
+    prisma.anggota.findFirst.mockResolvedValue(null);
+    prisma.anggota.create.mockResolvedValue({ id: 'member-1' });
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({ id: 'user-1' });
+  };
 
   it('requires ranting approval before wilayah', async () => {
     prisma.klaim.findUnique.mockResolvedValue(makeClaim());
@@ -295,6 +316,41 @@ describe('ClaimsService approval workflow', () => {
     expect(prisma.ktaAppHistory.create).not.toHaveBeenCalled();
     expect(result).toEqual(expect.objectContaining({ success: true, status: 'disetujui', anggotaId: 'member-1' }));
     expect(result).not.toHaveProperty('ktaApplicationId');
+  });
+
+  it('copies claim tingkat into the new anggota', async () => {
+    setupFinalization({
+      tingkat: 'Muda',
+      buktiKeanggotaan: [{ tipe: 'sertifikat_tingkatan' }],
+    });
+
+    await service.approve('claim-1', { role: 'admin_distrik', distrikId: 'distrik-1' }, 'user-d');
+
+    expect(prisma.anggota.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ tingkat: 'Muda' }),
+    }));
+  });
+
+  it('rejects final approval for Tamtama+ without certificate', async () => {
+    setupFinalization({ tingkat: 'Tamtama', buktiKeanggotaan: [] });
+
+    await expect(service.approve('claim-1', { role: 'admin_distrik', distrikId: 'distrik-1' }, 'user-d'))
+      .rejects.toThrow('Sertifikat tingkatan wajib diunggah sebelum klaim disetujui');
+    expect(prisma.anggota.create).not.toHaveBeenCalled();
+  });
+
+  it('allows final approval for Pratama without certificate', async () => {
+    setupFinalization({ tingkat: 'Pratama', buktiKeanggotaan: [] });
+
+    await expect(service.approve('claim-1', { role: 'admin_distrik', distrikId: 'distrik-1' }, 'user-d'))
+      .resolves.toEqual(expect.objectContaining({ status: 'disetujui' }));
+  });
+
+  it('allows legacy claim with null tingkat', async () => {
+    setupFinalization({ tingkat: null, buktiKeanggotaan: [] });
+
+    await expect(service.approve('claim-1', { role: 'admin_distrik', distrikId: 'distrik-1' }, 'user-d'))
+      .resolves.toEqual(expect.objectContaining({ status: 'disetujui' }));
   });
 
   it('allows deleting only rejected claims', async () => {

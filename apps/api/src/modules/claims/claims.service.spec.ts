@@ -55,6 +55,10 @@ describe('ClaimsService', () => {
     setting: {
       findUnique: jest.fn(),
     },
+    tingkatan: {
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
   mockPrisma.$transaction.mockImplementation(async (callback: (tx: typeof mockPrisma) => unknown) => callback(mockPrisma));
@@ -126,6 +130,15 @@ describe('ClaimsService', () => {
 
     service = module.get<ClaimsService>(ClaimsService);
     jest.clearAllMocks();
+    mockPrisma.tingkatan.findUnique.mockImplementation(async ({ where }: { where: { nama: string } }) => {
+      if (where.nama === 'Pratama') return { id: 'tingkat-1', nama: 'Pratama', urutan: 1, stripCount: 1, stripWarna: '#3b82f6' };
+      if (where.nama === 'Tamtama') return { id: 'tingkat-2', nama: 'Tamtama', urutan: 2, stripCount: 2, stripWarna: '#22c55e' };
+      return null;
+    });
+    mockPrisma.tingkatan.findMany.mockResolvedValue([
+      { id: 'tingkat-1', nama: 'Pratama', urutan: 1, stripCount: 1, stripWarna: '#3b82f6' },
+      { id: 'tingkat-2', nama: 'Tamtama', urutan: 2, stripCount: 2, stripWarna: '#22c55e' },
+    ]);
   });
 
   it('should be defined', () => {
@@ -192,6 +205,7 @@ describe('ClaimsService', () => {
         tipe: 'keanggotaan',
         anggotaId: 'a1',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'cerita',
         ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
       });
@@ -203,6 +217,7 @@ describe('ClaimsService', () => {
       await expect(service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'unggah',
       })).rejects.toThrow(BadRequestException);
     });
@@ -212,6 +227,7 @@ describe('ClaimsService', () => {
       await expect(service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'cerita',
         ceritaHistori: 'Terlalu pendek',
       })).rejects.toThrow(BadRequestException);
@@ -224,6 +240,7 @@ describe('ClaimsService', () => {
       await service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'cerita',
         ceritaHistori,
       });
@@ -242,6 +259,7 @@ describe('ClaimsService', () => {
       await service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'cerita',
         ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
         buktiTipe: 'kartu_anggota',
@@ -259,6 +277,7 @@ describe('ClaimsService', () => {
       await service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         modeBukti: 'cerita',
         ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
         pekerjaan: 'Guru',
@@ -273,10 +292,85 @@ describe('ClaimsService', () => {
       }));
     });
 
+    it('rejects keanggotaan claim without tingkat', async () => {
+      await expect(service.create({
+        tipe: 'keanggotaan',
+        email: 'klaimer@test.com',
+        modeBukti: 'cerita',
+        ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      })).rejects.toThrow('Pilih tingkatan');
+    });
+
+    it('rejects unknown tingkat', async () => {
+      await expect(service.create({
+        tipe: 'keanggotaan',
+        email: 'klaimer@test.com',
+        tingkat: 'Tingkat Rahasia',
+        modeBukti: 'cerita',
+        ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      })).rejects.toThrow('Tingkatan tidak ditemukan');
+    });
+
+    it('accepts Pratama without certificate', async () => {
+      mockPrisma.klaim.create.mockResolvedValue({ id: 'cl1', status: 'pending' });
+      jest.spyOn(service, 'findOne').mockResolvedValue({ id: 'cl1', status: 'pending' } as never);
+
+      await service.create({
+        tipe: 'keanggotaan',
+        email: 'klaimer@test.com',
+        tingkat: 'Pratama',
+        modeBukti: 'cerita',
+        ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      });
+
+      expect(mockPrisma.klaim.create.mock.calls[0][0].data).toEqual(expect.objectContaining({ tingkat: 'Pratama' }));
+      expect(mockPrisma.buktiKeanggotaan.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects Tamtama without certificate', async () => {
+      await expect(service.create({
+        tipe: 'keanggotaan',
+        email: 'klaimer@test.com',
+        tingkat: 'Tamtama',
+        modeBukti: 'cerita',
+        ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      })).rejects.toThrow('Sertifikat tingkatan wajib diunggah untuk Tamtama ke atas');
+    });
+
+    it('persists tingkat and saves certificate as sertifikat_tingkatan', async () => {
+      const file = {
+        path: 'uploads/claims/sertifikat.pdf',
+        originalname: 'sertifikat.pdf',
+        mimetype: 'application/pdf',
+        size: 123,
+      } as Express.Multer.File;
+      mockPrisma.klaim.create.mockResolvedValue({ id: 'cl1', status: 'pending' });
+      jest.spyOn(service, 'findOne').mockResolvedValue({ id: 'cl1', status: 'pending' } as never);
+
+      await service.create({
+        tipe: 'keanggotaan',
+        email: 'klaimer@test.com',
+        tingkat: 'Tamtama',
+        modeBukti: 'cerita',
+        ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      }, { sertifikatTingkatanFile: [file] });
+
+      expect(mockPrisma.klaim.create.mock.calls[0][0].data).toEqual(expect.objectContaining({ tingkat: 'Tamtama' }));
+      expect(mockPrisma.buktiKeanggotaan.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          klaimId: 'cl1',
+          tipe: 'sertifikat_tingkatan',
+          filePath: file.path,
+          fileName: file.originalname,
+        }),
+      });
+    });
+
     it('requires evidence for keanggotaan claims even when anggotaId is supplied', async () => {
       await expect(service.create({
         tipe: 'keanggotaan',
         email: 'klaimer@test.com',
+        tingkat: 'Pratama',
         anggotaId: 'a1',
       })).rejects.toThrow(BadRequestException);
     });
@@ -288,6 +382,7 @@ describe('ClaimsService', () => {
       rantingId: 'ranting-1',
       namaLengkap: 'Pemohon Baru',
       email: 'klaimer@test.com',
+      tingkat: 'Pratama',
       modeBukti: 'cerita',
       ceritaHistori: 'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
     };
@@ -359,14 +454,17 @@ describe('ClaimsService', () => {
 
       const result = await service.createBulk({
         claims: [
-          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tempatDadar: 'T', tahunDadar: '2012' },
-          { tipe: 'keanggotaan', rantingId: 'r1', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r1', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
         ],
         batchName: 'Batch ranting',
       }, { rantingId: 'r1' });
 
       expect(mockPrisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 10000 });
       expect(mockPrisma.klaim.create).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.klaim.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ tingkat: 'Pratama' }),
+      }));
       const tokens = mockPrisma.klaim.create.mock.calls.map(([args]: [{ data: { trackingToken: string } }]) => args.data.trackingToken);
       expect(new Set(tokens).size).toBe(2);
       expect(result.data.map((item: { id: string }) => item.id)).toEqual(['cl1', 'cl2']);
@@ -381,8 +479,8 @@ describe('ClaimsService', () => {
 
       await expect(service.createBulk({
         claims: [
-          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tempatDadar: 'T', tahunDadar: '2012' },
-          { tipe: 'keanggotaan', rantingId: 'r1', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r1', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
         ],
       }, { rantingId: 'r1' })).rejects.toThrow('insert failed');
 
@@ -392,7 +490,7 @@ describe('ClaimsService', () => {
 
     it('rejects admin ranting without an active ranting', async () => {
       await expect(service.createBulk({
-        claims: [{ tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tempatDadar: 'T', tahunDadar: '2012' }],
+        claims: [{ tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' }],
       }, { role: 'admin_ranting' })).rejects.toThrow(ForbiddenException);
       expect(mockPrisma.klaim.create).not.toHaveBeenCalled();
     });
@@ -411,12 +509,26 @@ describe('ClaimsService', () => {
       expect(mockPrisma.klaim.create).not.toHaveBeenCalled();
     });
 
+    it('rejects bulk rows without tingkat', async () => {
+      await expect(service.createBulk({
+        claims: [{ tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tempatDadar: 'T', tahunDadar: '2012' }],
+      }, { rantingId: 'r1' })).rejects.toThrow('Pilih tingkatan');
+      expect(mockPrisma.klaim.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects bulk rows with unknown tingkat', async () => {
+      await expect(service.createBulk({
+        claims: [{ tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tingkat: 'Unknown', tempatDadar: 'T', tahunDadar: '2012' }],
+      }, { rantingId: 'r1' })).rejects.toThrow('Tingkatan tidak ditemukan');
+      expect(mockPrisma.klaim.create).not.toHaveBeenCalled();
+    });
+
     it('validates all ranting ids before creating any claim', async () => {
       mockPrisma.ranting.findMany.mockResolvedValue([{ id: 'r1' }]);
       await expect(service.createBulk({
         claims: [
-          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tempatDadar: 'T', tahunDadar: '2012' },
-          { tipe: 'keanggotaan', rantingId: 'r-missing', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r1', email: 'a@test.com', namaLengkap: 'A', jenisKelamin: 'L', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
+          { tipe: 'keanggotaan', rantingId: 'r-missing', email: 'b@test.com', namaLengkap: 'B', jenisKelamin: 'P', tingkat: 'Pratama', tempatDadar: 'T', tahunDadar: '2012' },
         ],
       })).rejects.toThrow(BadRequestException);
       expect(mockPrisma.ranting.findMany).toHaveBeenCalledWith(expect.objectContaining({

@@ -150,6 +150,13 @@ export class PublicController {
   }
 
   @Public()
+  @Get('tingkatan')
+  @ApiOperation({ summary: 'Daftar tingkatan anggota (public)' })
+  async getTingkatan() {
+    return { success: true, data: await this.publicService.getTingkatan() };
+  }
+
+  @Public()
   @Get('claims/:token')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Lacak status klaim anggota berdasarkan token (public)' })

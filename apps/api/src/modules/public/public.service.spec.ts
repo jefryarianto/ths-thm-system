@@ -57,3 +57,32 @@ describe('PublicService claim tracking', () => {
     await expect(service.getClaimTracking('bad-token')).rejects.toThrow(NotFoundException);
   });
 });
+
+describe('PublicService tingkatan', () => {
+  let service: PublicService;
+  let prisma: { tingkatan: { findMany: jest.Mock } };
+
+  beforeEach(() => {
+    prisma = { tingkatan: { findMany: jest.fn() } };
+    service = new PublicService(
+      prisma as unknown as PrismaService,
+      {} as PeriodeService,
+    );
+  });
+
+  it('getTingkatan returns rows ordered by urutan', async () => {
+    const rows = [
+      { id: 't-2', nama: 'Tamtama', urutan: 2, stripCount: 2, stripWarna: '#22c55e' },
+      { id: 't-1', nama: 'Pratama', urutan: 1, stripCount: 1, stripWarna: '#3b82f6' },
+    ];
+    prisma.tingkatan.findMany.mockResolvedValue(rows);
+
+    const result = await service.getTingkatan();
+
+    expect(prisma.tingkatan.findMany).toHaveBeenCalledWith({
+      select: { id: true, nama: true, urutan: true, stripCount: true, stripWarna: true },
+      orderBy: [{ urutan: 'asc' }, { nama: 'asc' }],
+    });
+    expect(result).toEqual(rows);
+  });
+});

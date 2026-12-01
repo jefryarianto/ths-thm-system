@@ -61,8 +61,14 @@ export default function NewClaimPage() {
   const [modeBukti, setModeBukti] = useState('unggah');
   const [ceritaHistori, setCeritaHistori] = useState('');
   const [buktiFiles, setBuktiFiles] = useState<File[]>([]);
+  const [sertifikatTingkatanFiles, setSertifikatTingkatanFiles] = useState<File[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+
+  // Tingkatan
+  const [tingkat, setTingkat] = useState('');
+  const [tingkatanList, setTingkatanList] = useState<Array<{ id: string; nama: string; urutan: number }>>([]);
+  const [tingkatanLoading, setTingkatanLoading] = useState(true);
 
   // Fetch distriks on mount
   useEffect(() => {
@@ -71,6 +77,15 @@ export default function NewClaimPage() {
       .then(({ data }) => setDistriks(data.data || []))
       .catch(() => {})
       .finally(() => setLoadingDistriks(false));
+  }, []);
+
+  // Fetch tingkatan
+  useEffect(() => {
+    apiClient
+      .get('/public/tingkatan')
+      .then(({ data }) => setTingkatanList(data.data || []))
+      .catch(() => {})
+      .finally(() => setTingkatanLoading(false));
   }, []);
 
   // Fetch wilayahs when distrik changes
@@ -109,9 +124,18 @@ export default function NewClaimPage() {
       .finally(() => setLoadingRantings(false));
   }, [wilayahId]);
 
+  const selectedTingkatan = tingkatanList.find((t) => t.nama === tingkat);
+  const tamtama = tingkatanList.find((t) => t.nama === 'Tamtama');
+  const requiresSertifikat = !!selectedTingkatan && !!tamtama && selectedTingkatan.urutan >= tamtama.urutan;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const form: PublicClaimFormValues = {
+
+    const selectedTingkatan = tingkatanList.find((t) => t.nama === tingkat);
+    const tamtama = tingkatanList.find((t) => t.nama === 'Tamtama');
+    const requiresSertifikat = !!selectedTingkatan && !!tamtama && selectedTingkatan.urutan >= tamtama.urutan;
+
+    const formValues: PublicClaimFormValues = {
       namaLengkap,
       jenisKelamin,
       tempatLahir,
@@ -120,6 +144,7 @@ export default function NewClaimPage() {
       tahunDadar,
       pekerjaan,
       pelantikan,
+      tingkat,
       alamat,
       noHp,
       email,
@@ -127,7 +152,10 @@ export default function NewClaimPage() {
       modeBukti,
       ceritaHistori,
     };
-    const errors = validateClaimForm(form, { distrikId, wilayahId, rantingId }, buktiFiles.length);
+    const errors = validateClaimForm(formValues, { distrikId, wilayahId, rantingId }, buktiFiles.length, {
+      sertifikatTingkatanFileCount: sertifikatTingkatanFiles.length,
+      sertifikatTingkatanRequired: requiresSertifikat,
+    });
     setFieldErrors(errors);
     const firstError = Object.values(errors)[0];
     if (firstError) {
@@ -136,10 +164,12 @@ export default function NewClaimPage() {
     }
     setSaving(true);
     try {
+      const sertifikatFile = sertifikatTingkatanFiles[0] ? { file: sertifikatTingkatanFiles[0] } : undefined;
       const formData = buildAdminClaimFormData(
-        form,
+        formValues,
         rantingId,
         buktiFiles.map((file) => ({ file })),
+        sertifikatFile,
       );
 
       await apiClient.post('/claims', formData, {
@@ -337,6 +367,40 @@ export default function NewClaimPage() {
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"
                   placeholder="contoh: 12 JULI 2020"
                 />
+              </div>
+            </div>
+
+            {/* Tingkatan */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Tingkatan <span className="text-red-500">*</span>
+                </label>
+                <select
+                  required
+                  value={tingkat}
+                  onChange={(e) => {
+                    setTingkat(e.target.value);
+                    if (fieldErrors.tingkat) setFieldErrors((x) => ({ ...x, tingkat: '' }));
+                    if (e.target.value && !requiresSertifikat) {
+                      setSertifikatTingkatanFiles([]);
+                    }
+                  }}
+                  disabled={tingkatanLoading}
+                  className={`w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 ${
+                    fieldErrors.tingkat ? 'border-red-400 dark:border-red-600' : ''
+                  }`}
+                >
+                  <option value="">{tingkatanLoading ? 'Memuat...' : 'Pilih Tingkatan'}</option>
+                  {tingkatanList.map((t) => (
+                    <option key={t.id} value={t.nama}>
+                      {t.nama}
+                    </option>
+                  ))}
+                </select>
+                {fieldErrors.tingkat && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.tingkat}</p>
+                )}
               </div>
             </div>
 
@@ -551,31 +615,57 @@ export default function NewClaimPage() {
           </fieldset>
 
           {modeBukti === 'unggah' ? (
-            <div>
-              <FileUploadZone
-                label="Bukti Keanggotaan & Dokumen Pendukung (Sertifikat, Kartu Anggota, KTP, Surat Keterangan, dll)"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                maxFiles={6}
-                maxSizeMB={5}
-                onFilesChange={(files) => setBuktiFiles(files.map((f) => f.file))}
-                files={buktiFiles.map((f) => ({
-                  file: f,
-                  preview: URL.createObjectURL(f),
-                  progress: 100,
-                  status: 'done' as const,
-                }))}
-                onRemoveFile={(index) => setBuktiFiles(buktiFiles.filter((_, i) => i !== index))}
-                uploading={saving}
-              />
-              {fieldErrors.buktiFiles && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.buktiFiles}
+            <>
+              <div>
+                <FileUploadZone
+                  label="Bukti Keanggotaan & Dokumen Pendukung (Sertifikat, Kartu Anggota, KTP, Surat Keterangan, dll)"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  maxFiles={6}
+                  maxSizeMB={5}
+                  onFilesChange={(files) => setBuktiFiles(files.map((f) => f.file))}
+                  files={buktiFiles.map((f) => ({
+                    file: f,
+                    preview: URL.createObjectURL(f),
+                    progress: 100,
+                    status: 'done',
+                  }))}
+                  onRemoveFile={(index) => setBuktiFiles(buktiFiles.filter((_, i) => i !== index))}
+                  uploading={saving}
+                />
+                {fieldErrors.buktiFiles && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {fieldErrors.buktiFiles}
+                  </p>
+                )}
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Maksimal 6 file (JPG, PNG, WebP, PDF), 5MB per file. Minimal 1 file wajib diupload.
                 </p>
-              )}
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Maksimal 6 file (JPG, PNG, WebP, PDF), 5MB per file. Minimal 1 file wajib diupload.
-              </p>
-            </div>
+              </div>
+              {requiresSertifikat && (
+              <div>
+                <FileUploadZone
+                  label="Sertifikat Tingkatan"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  maxFiles={1}
+                  maxSizeMB={5}
+                  onFilesChange={(files) => setSertifikatTingkatanFiles(files.map((f) => f.file))}
+                  files={sertifikatTingkatanFiles.map((f) => ({
+                    file: f,
+                    preview: URL.createObjectURL(f),
+                    progress: 100,
+                    status: 'done',
+                  }))}
+                  onRemoveFile={(index) => setSertifikatTingkatanFiles(sertifikatTingkatanFiles.filter((_, i) => i !== index))}
+                  uploading={saving}
+                />
+                {fieldErrors.sertifikatTingkatanFile && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {fieldErrors.sertifikatTingkatanFile}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
           ) : (
             <div>
               <label

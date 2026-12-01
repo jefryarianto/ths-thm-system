@@ -61,4 +61,30 @@ describe('ClaimsController (HTTP)', () => {
       'kartu_anggota',
     );
   });
+
+  it('POST /claims accepts tingkat and sertifikatTingkatanFile and forwards them to service.create', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/claims')
+      .field('tipe', 'keanggotaan')
+      .field('email', 'klaimer@test.com')
+      .field('tempatDadar', 'Jakarta')
+      .field('tahunDadar', '2020')
+      .field('modeBukti', 'cerita')
+      .field('tingkat', 'Tamtama')
+      .field(
+        'ceritaHistori',
+        'Saya berlatih sejak 2010 dan didadar oleh Andi serta Budi pada 2012.',
+      )
+      .attach('sertifikatTingkatanFile', Buffer.from('certificate'), {
+        filename: 'sertifikat.pdf',
+        contentType: 'application/pdf',
+      });
+
+    expect(res.status).toBe(201);
+    expect(service.create).toHaveBeenCalledTimes(1);
+    const [dto, files] = (service.create as jest.Mock).mock.calls[0];
+    expect(dto).toEqual(expect.objectContaining({ tingkat: 'Tamtama' }));
+    expect(files.sertifikatTingkatanFile).toHaveLength(1);
+    expect(files.sertifikatTingkatanFile[0].originalname).toBe('sertifikat.pdf');
+  });
 });
