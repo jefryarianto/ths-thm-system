@@ -884,42 +884,44 @@ export default function KlaimPage() {
             </fieldset>
 
             {form.modeBukti === 'unggah' ? (
-              <div>
-                <FileUploadZone
-                  label="Bukti Keanggotaan & Dokumen Pendukung (Sertifikat, Kartu Anggota, KTP, Surat Keterangan, dll)"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  maxFiles={6}
-                  maxSizeMB={5}
-                  onFilesChange={handleBuktiChange}
-                  files={buktiFiles}
-                  onRemoveFile={handleBuktiRemove}
-                  uploading={submitting}
-                />
-                {fieldErrors.buktiFiles && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                    {fieldErrors.buktiFiles}
-                  </p>
-                )}
-              </div>
-              {requiresSertifikat && (
+              <>
                 <div>
                   <FileUploadZone
-                    label="Sertifikat Tingkatan"
+                    label="Bukti Keanggotaan & Dokumen Pendukung (Sertifikat, Kartu Anggota, KTP, Surat Keterangan, dll)"
                     accept="image/jpeg,image/png,image/webp,application/pdf"
-                    maxFiles={1}
+                    maxFiles={6}
                     maxSizeMB={5}
-                    onFilesChange={handleSertifikatChange}
-                    files={sertifikatTingkatanFiles}
-                    onRemoveFile={handleSertifikatRemove}
+                    onFilesChange={handleBuktiChange}
+                    files={buktiFiles}
+                    onRemoveFile={handleBuktiRemove}
                     uploading={submitting}
                   />
-                  {fieldErrors.sertifikatTingkatanFile && (
+                  {fieldErrors.buktiFiles && (
                     <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                      {fieldErrors.sertifikatTingkatanFile}
+                      {fieldErrors.buktiFiles}
                     </p>
                   )}
                 </div>
-              )}
+                {requiresSertifikat && (
+                  <div>
+                    <FileUploadZone
+                      label="Sertifikat Tingkatan"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      maxFiles={1}
+                      maxSizeMB={5}
+                      onFilesChange={handleSertifikatChange}
+                      files={sertifikatTingkatanFiles}
+                      onRemoveFile={handleSertifikatRemove}
+                      uploading={submitting}
+                    />
+                    {fieldErrors.sertifikatTingkatanFile && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {fieldErrors.sertifikatTingkatanFile}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <div>
                 <label

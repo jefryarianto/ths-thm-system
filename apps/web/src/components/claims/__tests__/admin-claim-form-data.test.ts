@@ -11,6 +11,7 @@ const baseForm: PublicClaimFormValues = {
   tahunDadar: '2012',
   pekerjaan: '',
   pelantikan: '',
+  tingkat: 'Pratama',
   alamat: 'Jalan Contoh 1',
   noHp: '081234567890',
   email: 'andi@example.com',
