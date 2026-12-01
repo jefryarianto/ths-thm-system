@@ -5555,11 +5555,17 @@
                     "description": "Pelantikan anggota",
                     "maxLength": 160
                   },
+                  "tingkat": {
+                    "type": "string",
+                    "description": "Tingkatan anggota",
+                    "maxLength": 50
+                  },
                   "buktiTipe": {
                     "type": "string",
                     "enum": [
                       "sertifikat",
-                      "kartu_anggota"
+                      "kartu_anggota",
+                      "sertifikat_tingkatan"
                     ],
                     "description": "Tipe bukti keanggotaan"
                   },
@@ -5578,6 +5584,14 @@
                       "format": "binary"
                     },
                     "description": "Dokumen pendukung lain (max 3 files, image/PDF, 5MB each)"
+                  },
+                  "sertifikatTingkatanFile": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "description": "Sertifikat tingkatan (max 1 file, image/PDF, 5MB)"
                   }
                 }
               }
@@ -15863,6 +15877,21 @@
         ]
       }
     },
+    "/public/tingkatan": {
+      "get": {
+        "operationId": "PublicController_getTingkatan",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Daftar tingkatan anggota (public)",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
     "/public/claims/{token}": {
       "get": {
         "operationId": "PublicController_getClaimTracking",
@@ -19333,6 +19362,11 @@
             "description": "Pelantikan anggota",
             "maxLength": 160
           },
+          "tingkat": {
+            "type": "string",
+            "description": "Tingkatan anggota",
+            "maxLength": 50
+          },
           "buktiFiles": {
             "type": "array",
             "description": "Bukti keanggotaan (max 3 files, image/PDF, 5MB each)",
@@ -19349,11 +19383,20 @@
               "format": "binary"
             }
           },
+          "sertifikatTingkatanFile": {
+            "type": "array",
+            "description": "Sertifikat tingkatan (max 1 file)",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
           "buktiTipe": {
             "type": "string",
             "enum": [
               "sertifikat",
-              "kartu_anggota"
+              "kartu_anggota",
+              "sertifikat_tingkatan"
             ],
             "description": "Tipe bukti keanggotaan"
           }

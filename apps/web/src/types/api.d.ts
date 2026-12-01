@@ -7008,6 +7008,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/tingkatan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar tingkatan anggota (public) */
+        get: operations["PublicController_getTingkatan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/claims/{token}": {
         parameters: {
             query?: never;
@@ -8499,15 +8516,19 @@ export interface components {
             pekerjaan?: string;
             /** @description Pelantikan anggota */
             pelantikan?: string;
+            /** @description Tingkatan anggota */
+            tingkat?: string;
             /** @description Bukti keanggotaan (max 3 files, image/PDF, 5MB each) */
             buktiFiles?: string[];
             /** @description Dokumen pendukung lain (max 3 files, image/PDF, 5MB each) */
             dokumenPendukungFiles?: string[];
+            /** @description Sertifikat tingkatan (max 1 file) */
+            sertifikatTingkatanFile?: string[];
             /**
              * @description Tipe bukti keanggotaan
              * @enum {string}
              */
-            buktiTipe?: "sertifikat" | "kartu_anggota";
+            buktiTipe?: "sertifikat" | "kartu_anggota" | "sertifikat_tingkatan";
         };
         BulkClaimDto: {
             /** @description Daftar klaim yang dibuat sekaligus (maksimal 100 baris) */
@@ -12614,15 +12635,19 @@ export interface operations {
                     pekerjaan?: string;
                     /** @description Pelantikan anggota */
                     pelantikan?: string;
+                    /** @description Tingkatan anggota */
+                    tingkat?: string;
                     /**
                      * @description Tipe bukti keanggotaan
                      * @enum {string}
                      */
-                    buktiTipe?: "sertifikat" | "kartu_anggota";
+                    buktiTipe?: "sertifikat" | "kartu_anggota" | "sertifikat_tingkatan";
                     /** @description Bukti keanggotaan (max 3 files, image/PDF, 5MB each) */
                     buktiFiles?: string[];
                     /** @description Dokumen pendukung lain (max 3 files, image/PDF, 5MB each) */
                     dokumenPendukungFiles?: string[];
+                    /** @description Sertifikat tingkatan (max 1 file, image/PDF, 5MB) */
+                    sertifikatTingkatanFile?: string[];
                 };
             };
         };
@@ -19376,6 +19401,23 @@ export interface operations {
                 level: "nasional" | "distrik" | "wilayah" | "ranting";
                 unitId: string;
             };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PublicController_getTingkatan: {
+        parameters: {
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
